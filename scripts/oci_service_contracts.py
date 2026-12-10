@@ -104,6 +104,8 @@ def self_test() -> None:
         "k3s-staging2-deploy", "k3s-staging2-status", "k3s-staging2-rollback",
     }
     assert set(OPERATIONS) == expected
+    assert all(not script.endswith(("oci_vault_bootstrap.py", "render_mongo_target_diagnose.py"))
+               for commands in OPERATIONS.values() for script, *_ in commands)
     assert commands_for("diagnose") == TRANSPORT
     assert commands_for("smoke") == TRANSPORT
 
@@ -136,11 +138,11 @@ def self_test() -> None:
 
     k3s_status = commands_for("k3s-status")
     assert k3s_status == TRANSPORT + K3S_STATUS
-    assert VAULT_BOOTSTRAP[0] not in k3s_status and RUNTIME[0] not in k3s_status
+    assert RUNTIME[0] not in k3s_status
 
     k3s_start = commands_for("k3s-start")
     assert K3S_CONTROL[0] in k3s_start and K3S_STATUS[0] in k3s_start
-    assert BACKEND_VERIFY[0] in k3s_start and VAULT_BOOTSTRAP[0] not in k3s_start
+    assert BACKEND_VERIFY[0] in k3s_start
 
     assert K3S_STAGING2[1] == (
         "scripts/oci_k3s_staging2_root.py",
