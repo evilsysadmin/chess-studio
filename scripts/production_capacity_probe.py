@@ -29,6 +29,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 PRODUCTION_HOST = "api.chess-studio.shadowops.dpdns.org"
+PRODUCTION_HOSTS = frozenset({PRODUCTION_HOST, "chess-studio-api.shadowops.dpdns.org",
+                              "chess-study-backend.onrender.com"})
 DEFAULT_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 SCENARIOS = ("engine", "mongo-read", "mongo-write", "game-turn", "mixed")
 
@@ -58,7 +60,7 @@ def api_base(raw: str) -> str:
 
 def require_non_production(base: str, allow_production: bool) -> None:
     host = (urlsplit(base).hostname or "").lower()
-    if host == PRODUCTION_HOST and not allow_production:
+    if host.rstrip('.') in PRODUCTION_HOSTS and not allow_production:
         raise ValueError(
             "el probe de capacidad rechaza producción por defecto; usa --allow-production sólo durante una ventana controlada"
         )
@@ -544,13 +546,17 @@ def self_test() -> None:
     summary = operation_summary(rows)
     assert summary["mongo.profile_read"]["p50_ms"] == 15
     assert summary["engine.analyze"]["errors"] == 1
-    try:
-        require_non_production(f"https://{PRODUCTION_HOST}/api", False)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("production must be refused without explicit opt-in")
+    for host in PRODUCTION_HOSTS:
+        for name in (host, host.upper(), host + "."):
+            try:
+                require_non_production(f"https://{name}/api", False)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("production must be refused without explicit opt-in")
+        require_non_production(f"https://{host}/api", True)
     require_non_production("https://api-staging.chess-studio.shadowops.dpdns.org/api", False)
+    require_non_production("https://chess-studio-api-staging.shadowops.dpdns.org/api", False)
     try:
         parse_levels("4,2")
     except ValueError:
