@@ -18,9 +18,7 @@ VAULT_COMPARE = (("scripts/oci_vault_compare.py", "--self-test"),)
 VAULT_PREVIEW = (("scripts/oci_vault_preview.py", "--self-test"),)
 VAULT_SYNC = (("scripts/oci_vault_sync.py", "--self-test"),)
 PRODUCTION_RUNTIME = (("scripts/oci_production_runtime.py", "--self-test"),)
-VAULT_BOOTSTRAP = (("scripts/oci_vault_bootstrap.py", "--self-test"),)
 BACKEND_DIAG = (("scripts/oci_backend_diagnose.py", "--self-test"),)
-RENDER_MONGO_DIAG = (("scripts/render_mongo_target_diagnose.py", "--self-test"),)
 MONGO_NETWORK_DIAG = (("scripts/oci_mongo_network_diagnose.py", "--self-test"),)
 RESERVED_EGRESS = (("scripts/oci_reserve_egress_ip.py", "--self-test"),)
 K3S_CONTROL = (
@@ -44,7 +42,6 @@ BACKEND_VERIFY = (("scripts/verify_backend_staging.py", "--self-test"),)
 OPERATIONS: dict[str, tuple[tuple[str, ...], ...]] = {
     "diagnose": TRANSPORT,
     "backend-diagnose": TRANSPORT + BACKEND_DIAG,
-    "mongo-target-diagnose": RENDER_MONGO_DIAG,
     "mongo-network-diagnose": TRANSPORT + MONGO_NETWORK_DIAG,
     "reserved-egress": TRANSPORT + RESERVED_EGRESS,
     "smoke": TRANSPORT,
@@ -54,7 +51,6 @@ OPERATIONS: dict[str, tuple[tuple[str, ...], ...]] = {
     "runtime-sync": TRANSPORT + VAULT_RUNTIME + VAULT_SYNC + RELEASE_DEPLOY + BACKEND_VERIFY,
     "production-runtime-bootstrap": TRANSPORT + PRODUCTION_RUNTIME,
     "production-runtime-sync": TRANSPORT + PRODUCTION_RUNTIME,
-    "vault-bootstrap": TRANSPORT + VAULT_BOOTSTRAP + VAULT_RUNTIME,
     "vault-validate": TRANSPORT + VAULT_RUNTIME,
     "vault-validate-pending": TRANSPORT + VAULT_RUNTIME,
     "vault-compare-current": TRANSPORT + VAULT_RUNTIME + VAULT_COMPARE,
@@ -101,17 +97,15 @@ def self_test() -> None:
         assert all(marker in contents for marker in markers), name
 
     expected = {
-        "diagnose", "backend-diagnose", "mongo-target-diagnose", "mongo-network-diagnose",
+        "diagnose", "backend-diagnose", "mongo-network-diagnose",
         "reserved-egress", "smoke", "reboot-agent", "deploy", "bringup", "runtime-sync",
-        "production-runtime-bootstrap", "production-runtime-sync", "vault-bootstrap", "vault-validate", "vault-validate-pending", "vault-compare-current",
+        "production-runtime-bootstrap", "production-runtime-sync", "vault-validate", "vault-validate-pending", "vault-compare-current",
         "vault-preview-current", "k3s-start", "k3s-status", "k3s-rollback",
         "k3s-staging2-deploy", "k3s-staging2-status", "k3s-staging2-rollback",
     }
     assert set(OPERATIONS) == expected
     assert commands_for("diagnose") == TRANSPORT
     assert commands_for("smoke") == TRANSPORT
-    assert commands_for("mongo-target-diagnose") == RENDER_MONGO_DIAG
-    assert TRANSPORT[0] not in commands_for("mongo-target-diagnose")
 
     deploy = commands_for("deploy")
     bringup = commands_for("bringup")
@@ -172,6 +166,15 @@ def self_test() -> None:
 
     workflow = SERVICE_WORKFLOW.read_text(encoding="utf-8")
     assert "python3 scripts/oci_vault_sync.py sync-current" in workflow
+    assert "RENDER_API_KEY" not in workflow
+    for retired in ("mongo-target-diagnose", "vault-bootstrap"):
+        assert retired not in workflow
+        try:
+            commands_for(retired)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("retired Render operation still callable")
     assert "python3 scripts/oci_production_runtime.py bootstrap" in workflow
     assert "python3 scripts/oci_production_runtime.py sync-current" in workflow
     assert "python3 scripts/oci_runtime_config.py sync" not in workflow
