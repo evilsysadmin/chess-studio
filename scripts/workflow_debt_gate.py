@@ -106,6 +106,39 @@ BUDGETS = (
 )
 
 
+# Incident 2026-12-10: the legacy nested DNS name failed TLS while the
+# synthetic monitor observed the healthy flat alias. Keep public consumers
+# and monitors pinned to one explicit contract; JWT issuers are independent.
+PRODUCTION_API = 'https://chess-studio-api.shadowops.dpdns.org/api'
+PRODUCTION_BUILD_WORKFLOWS = (
+    'production-promote.yml', 'production-rollback.yml',
+    'production-frontend-watchdog.yml',
+)
+PRODUCTION_MONITOR_WORKFLOWS = (
+    'production-target-smoke.yml', 'synthetic-health.yml',
+)
+
+
+def production_endpoint_errors(root: Path) -> list[str]:
+    errors: list[str] = []
+    directory = root / '.github' / 'workflows'
+    for name in PRODUCTION_BUILD_WORKFLOWS + PRODUCTION_MONITOR_WORKFLOWS:
+        path = directory / name
+        key = 'PRODUCTION_API_URL' if name in PRODUCTION_BUILD_WORKFLOWS else 'CHESS_SYNTHETIC_BASE_URL'
+        if not path.is_file():
+            errors.append(f'{name}: missing production endpoint consumer')
+            continue
+        lines = [line.strip() for line in path.read_text(encoding='utf-8').splitlines()]
+        values = [line.partition(':')[2].strip() for line in lines if line.startswith(key + ':')]
+        if values != [PRODUCTION_API]:
+            errors.append(f'{name}: {key} must be exactly {PRODUCTION_API}, without overrides')
+        if name in PRODUCTION_BUILD_WORKFLOWS:
+            build = [line for line in lines if line.startswith('VITE_API_URL:')]
+            if build != ['VITE_API_URL: ${{ env.PRODUCTION_API_URL }}']:
+                errors.append(f'{name}: frontend build must use the canonical production API')
+    return errors
+
+
 def workflow_names(root: Path) -> set[str]:
     directory = root / '.github' / 'workflows'
     if not directory.is_dir():
@@ -203,6 +236,20 @@ def self_test() -> None:
         (workflow_dir / 'b.yml').unlink()
         assert inventory_drift(root, inventory) == ([], ['b.yml'])
 
+        for name in PRODUCTION_BUILD_WORKFLOWS:
+            (workflow_dir / name).write_text(
+                f'  PRODUCTION_API_URL: {PRODUCTION_API}\n'
+                '  VITE_API_URL: ${{ env.PRODUCTION_API_URL }}\n', encoding='utf-8')
+        for name in PRODUCTION_MONITOR_WORKFLOWS:
+            (workflow_dir / name).write_text(
+                f'  CHESS_SYNTHETIC_BASE_URL: {PRODUCTION_API}\n', encoding='utf-8')
+        assert production_endpoint_errors(root) == []
+        (workflow_dir / PRODUCTION_MONITOR_WORKFLOWS[0]).write_text(
+            '  CHESS_SYNTHETIC_BASE_URL: https://wrong.example/api\n', encoding='utf-8')
+        assert len(production_endpoint_errors(root)) == 1
+        (workflow_dir / PRODUCTION_BUILD_WORKFLOWS[0]).unlink()
+        assert len(production_endpoint_errors(root)) == 2
+
         try:
             budget_rows(root, (Budget('.github/workflows/missing.yml', 1),))
         except FileNotFoundError as exc:
@@ -255,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             '. Every owned workflow must appear in .github/workflows/README.md.'
         )
     errors.extend(budget_errors(rows))
+    errors.extend(production_endpoint_errors(root))
 
     for error in errors:
         print(f'::error::{error}', file=sys.stderr)

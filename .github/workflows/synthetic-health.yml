@@ -7,6 +7,10 @@ on:
     paths:
       - .github/workflows/synthetic-health.yml
       - scripts/pvp_public_transport_probe.py
+  workflow_run:
+    workflows: [Production · frontend watchdog]
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: '7,22,37,52 * * * *'
 
@@ -19,6 +23,9 @@ concurrency:
 
 jobs:
   probe:
+    # Repair pushes and manual repairs get immediate authenticated proof.
+    # Scheduled watchdog no-ops must not create extra synthetic traffic.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     name: Liveness + readiness + authenticated gameplay
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -28,7 +35,7 @@ jobs:
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
       OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
-      CHESS_SYNTHETIC_BASE_URL: ${{ vars.CHESS_SYNTHETIC_BASE_URL || 'https://chess-studio-api.shadowops.dpdns.org/api' }}
+      CHESS_SYNTHETIC_BASE_URL: https://chess-studio-api.shadowops.dpdns.org/api
       CHESS_SYNTHETIC_USERNAME: ${{ secrets.CHESS_SYNTHETIC_USERNAME }}
       CHESS_SYNTHETIC_PASSWORD: ${{ secrets.CHESS_SYNTHETIC_PASSWORD }}
       CHESS_SYNTHETIC_GAMEPLAY: '1'
