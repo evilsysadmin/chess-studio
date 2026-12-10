@@ -54,7 +54,7 @@ case "$target" in
     port="${CHESS_STUDIO_BACKEND_PORT:-4000}"
     canonical_cors_origin="https://staging.chess-studio.shadowops.dpdns.org"
     cors_origin="${CHESS_STUDIO_CORS_ORIGINS:-https://staging.chess-studio.shadowops.dpdns.org}"
-    public_api_url="${CHESS_STUDIO_PUBLIC_API_URL:-https://api-staging.chess-studio.shadowops.dpdns.org/api}"
+    public_api_url="${CHESS_STUDIO_PUBLIC_API_URL:-https://chess-studio-api-staging.shadowops.dpdns.org/api}"
     ;;
   production)
     env_file="${CHESS_STUDIO_ENV_FILE:-/etc/chess-studio/production/backend.env}"

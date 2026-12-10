@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     env:
-      STAGING_API_URL: https://api-staging.chess-studio.shadowops.dpdns.org/api
+      STAGING_API_URL: https://chess-studio-api-staging.shadowops.dpdns.org/api
     steps:
       - uses: actions/checkout@v7
         with:
