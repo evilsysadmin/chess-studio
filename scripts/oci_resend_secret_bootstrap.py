@@ -145,7 +145,7 @@ def update_production_bundle(
 
 def bootstrap(oci: Any) -> None:
     from oci_run_command import config_from_env, resolve_staging
-    from oci_vault_bootstrap import existing_secret_names, resolve_key_id
+    from oci_vault_inventory import existing_secret_names, resolve_key_id
     from oci_vault_runtime import resolve_vault_id
 
     value = read_resend_key()

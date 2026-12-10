@@ -223,7 +223,7 @@ def export_synthetic_invite(oci: Any) -> None:
 
 def bootstrap(oci: Any) -> None:
     from oci_run_command import config_from_env, resolve_staging
-    from oci_vault_bootstrap import existing_secret_names
+    from oci_vault_inventory import existing_secret_names
     from oci_vault_runtime import resolve_vault_id
 
     config = config_from_env(oci)
