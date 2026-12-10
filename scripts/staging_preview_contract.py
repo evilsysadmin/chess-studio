@@ -57,6 +57,24 @@ def split_jobs(workflow: str, names: tuple[str, ...], errors: list[str]) -> dict
 
 def main() -> int:
     errors: list[str] = []
+    # Historical provider deployment entrypoints must not return to the tree.
+    for retired in (
+        "scripts/render_staging_bootstrap.py",
+        "scripts/render_staging_bootstrap_smoke.py",
+        "scripts/render_production_deploy.py",
+        "scripts/render_production_guardrail.py",
+        "scripts/oci_vault_bootstrap.py",
+        "scripts/render_mongo_target_diagnose.py",
+        ".github/workflows/render-production-guardrail.yml",
+    ):
+        if (ROOT / retired).exists():
+            errors.append(f"retired deployment entrypoint restored: {retired}")
+    for directory, pattern in ((".github/workflows", "*.y*ml"),
+                               (".github/actions", "**/action.y*ml")):
+        for workflow_path in sorted((ROOT / directory).glob(pattern)):
+            content = workflow_path.read_text(encoding="utf-8")
+            forbid(content, "secrets.RENDER_API_KEY",
+                   f"{workflow_path.relative_to(ROOT)} retired credential", errors)
     paths = (
         PREVIEW,
         STAGING_DEPLOY,
@@ -264,8 +282,7 @@ def main() -> int:
     for needle in ("OCI_TENANCY_OCID", "OCI_USER_OCID", "OCI_PRIVATE_KEY", "RENDER_API_KEY"):
         forbid(main_backend_image, needle, "backend image publisher no muta OCI/Render", errors)
 
-    # Render production remains valid elsewhere, but the canonical staging release
-    # must not need Render availability, identities or API credentials at all.
+    # Neither staging nor production may depend on the retired provider.
     for needle in (
         "RENDER_API_KEY",
         "RENDER_SERVICE_ID",
