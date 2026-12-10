@@ -6,6 +6,7 @@ on:
       - .github/production-deploy.env
       - .github/workflows/production-target-smoke.yml
       - scripts/oci_production_tunnel.py
+      - scripts/render_production_deploy.py
       - scripts/production_deploy_target.py
       - scripts/oci_production_runtime.py
       - scripts/synthetic_health_check.py
@@ -16,6 +17,7 @@ on:
       - .github/production-deploy.env
       - .github/workflows/production-target-smoke.yml
       - scripts/oci_production_tunnel.py
+      - scripts/render_production_deploy.py
       - scripts/production_deploy_target.py
       - scripts/synthetic_health_check.py
   workflow_run:
@@ -71,7 +73,9 @@ jobs:
         run: echo "CHESS_SYNTHETIC_BASE_URL=https://api.chess-studio.shadowops.dpdns.org/api" >> "$GITHUB_ENV"
 
       - name: Validate read-only production route helper
-        run: python3 -S scripts/oci_production_tunnel.py --self-test
+        run: |
+          python3 -S scripts/oci_production_tunnel.py --self-test
+          python3 -S scripts/render_production_deploy.py --self-test
 
       - name: Report recent production promotion runs
         env:
@@ -105,3 +109,17 @@ jobs:
       - name: Prove authenticated gameplay and persistence
         if: github.event_name != 'pull_request'
         run: python3 scripts/synthetic_health_check.py --timeout 75
+
+  render-domain-inventory:
+    name: Render rollback · read-only domain inventory
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Observe existing production service custom domains
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: python3 -S scripts/render_production_deploy.py --observe-domains
