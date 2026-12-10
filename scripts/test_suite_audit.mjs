@@ -559,11 +559,8 @@ if (checkCiWiring) {
     'name: Production · frontend build',
     'production_deploy_target.py resolve',
     'DEPLOY_TARGET: ${{ needs.gate.outputs.deploy_target }}',
-    'oci_production_tunnel.py route-check --target oci',
-    'python3 scripts/oci_production_runtime.py bootstrap',
-    'python3 scripts/oci_production_runtime.py sync-current',
-    'oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"',
-    'oci_production_tunnel.py activate --sha "$DEPLOY_SHA"',
+    'uses: ./.github/actions/deploy-oci-production-backend',
+    'sha: ${{ env.DEPLOY_SHA }}',
     'name: Production · Cloudflare Pages',
     'needs: [gate, cloudflare, backend, pages_build]',
     'VITE_BUILD_SHA: ${{ env.DEPLOY_SHA }}',
@@ -575,6 +572,17 @@ if (checkCiWiring) {
     'Verify production frontend build identity',
   ]) {
     if (!promotionSource.includes(required)) fail(`Promoción de producción incompleta: falta ${JSON.stringify(required)}`);
+  }
+  const productionBackendAction = read(path.join(root, '.github/actions/deploy-oci-production-backend/action.yml'));
+  for (const required of [
+    'oci_production_tunnel.py route-check --target oci',
+    'python3 scripts/oci_production_runtime.py bootstrap',
+    'python3 scripts/oci_production_runtime.py sync-current',
+    'oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"',
+    'oci_production_tunnel.py activate --sha "$DEPLOY_SHA"',
+    'Verify production backend readiness and build identity',
+  ]) {
+    if (!productionBackendAction.includes(required)) fail('Shared OCI backend action incomplete: ' + required);
   }
   if (promotionSource.includes('actions/deploy-pages@') || promotionSource.includes('actions/configure-pages@')) {
     fail('Promoción no debe conservar el runtime de GitHub Pages tras el cutover a Cloudflare Pages');

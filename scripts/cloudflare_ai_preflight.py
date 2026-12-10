@@ -245,11 +245,8 @@ def static_check() -> list[str]:
         ("Production · frontend build", "promotion frontend build lane"),
         ("production_deploy_target.py resolve", "versioned production target resolver"),
         ("DEPLOY_TARGET: ${{ needs.gate.outputs.deploy_target }}", "backend receives resolved target"),
-        ('oci_production_tunnel.py route-check --target oci', "OCI DNS ownership preflight"),
-        ("python3 scripts/oci_production_runtime.py bootstrap", "OCI production runtime bootstrap"),
-        ("python3 scripts/oci_production_runtime.py sync-current", "OCI production runtime sync"),
-        ('oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"', "OCI exact commit deploy"),
-        ('oci_production_tunnel.py activate --sha "$DEPLOY_SHA"', "OCI route activation"),
+        ("uses: ./.github/actions/deploy-oci-production-backend", "promotion shared OCI backend action"),
+        ("sha: ${{ env.DEPLOY_SHA }}", "promotion accredited SHA input"),
         ("Verify production backend readiness and build identity", "target-aware backend live identity gate"),
         ("Production · Cloudflare Pages", "promotion frontend stage"),
         ("needs: [gate, cloudflare, backend, pages_build]", "Pages waits for parallel service lanes plus frontend build"),
@@ -382,8 +379,8 @@ def static_check() -> list[str]:
         ("workers_dev = false", "rollback keeps workers.dev disabled"),
         ("El rollback no acepta un wrangler.toml que administre rutas/domains", "rollback refuses Worker route ownership"),
         ("Rollback · OCI backend", "rollback OCI stage"),
-        ('oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"', "rollback exact OCI SHA"),
-        ('oci_production_tunnel.py activate --sha "$DEPLOY_SHA"', "rollback attests existing OCI route"),
+        ("uses: ./.github/actions/deploy-oci-production-backend", "rollback shared OCI backend action"),
+        ("sha: ${{ env.DEPLOY_SHA }}", "rollback accredited SHA input"),
         ("Rollback · Cloudflare Pages", "rollback frontend stage"),
         ('path: rollback-source', "rollback builds exact historical source"),
         ('VITE_BUILD_SHA: ${{ env.DEPLOY_SHA }}', "rollback frontend exact SHA"),
@@ -395,7 +392,30 @@ def static_check() -> list[str]:
     ):
         require(rollback, needle, label, errors)
 
-    for workflow in (promotion, rollback):
+    backend_action = (ROOT / ".github/actions/deploy-oci-production-backend/action.yml").read_text(encoding="utf-8")
+    ordered = (
+        "Validate immutable source SHA",
+        "uses: ./.github/actions/setup-oci-sdk",
+        "python3 scripts/oci_production_runtime.py bootstrap",
+        "oci_production_tunnel.py route-check --target oci",
+        "python3 scripts/oci_production_runtime.py sync-current",
+        'oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"',
+        'oci_production_tunnel.py activate --sha "$DEPLOY_SHA"',
+        "Verify production backend readiness and build identity",
+    )
+    for needle in ordered:
+        require(backend_action, needle, "shared OCI backend contract", errors)
+    for before, after in zip(ordered, ordered[1:]):
+        require_order(backend_action, before, after, "shared OCI backend ordering", errors)
+    for needle in (
+        'https://chess-studio-api.shadowops.dpdns.org/api',
+        'ready.get(\'storage\') == \'mongo\'',
+        'str(release.get(\'build\') or \'\').lower() == expected',
+        'for attempt in {1..60}',
+        '[[ "$gate_ok" == true ]]',
+    ):
+        require(backend_action, needle, "shared public attestation", errors)
+    for workflow in (promotion, rollback, backend_action):
         for retired in ('RENDER_API_KEY', 'render_production_deploy.py', 'oci_production_tunnel.py render'):
             if retired in workflow:
                 errors.append('production workflow retains retired provider: ' + retired)
