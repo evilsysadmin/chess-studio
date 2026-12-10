@@ -131,6 +131,7 @@ El contrato de entrega está en [`docs/auto-merge-delivery.md`](docs/auto-merge-
 - [`docs/operations/football-migration.md`](docs/operations/football-migration.md) — ownership externo y carrera legacy.
 
 - [`docs/operations/architecture-ownership.md`](docs/operations/architecture-ownership.md)
+- [`docs/operations/incidents/2026-12-10-production-login-tls.md`](docs/operations/incidents/2026-12-10-production-login-tls.md) — postmortem P0, contrato de endpoint y recuperación del login.
 - [`docs/operations/go-migration.md`](docs/operations/go-migration.md) — plan y contrato de la migración strangler de Python a Go.
 - [`docs/operations/tutorials.md`](docs/operations/tutorials.md)
 - [`docs/operations/chronicles-legacy-archive.md`](docs/operations/chronicles-legacy-archive.md) — archivo/restore drill read-only de las partidas históricas.
