@@ -437,9 +437,9 @@ def main() -> int:
         'python3 -S scripts/grafana_live_check.py --self-test',
         'workflows: ["Observability · Grafana dashboards"]',
         'Warm production + staging telemetry',
-        'api.chess-studio.shadowops.dpdns.org/api/ready',
-        'api-staging.chess-studio.shadowops.dpdns.org/api/ready',
-        'api-staging.chess-studio.shadowops.dpdns.org/api/release',
+        'chess-studio-api.shadowops.dpdns.org/api/ready',
+        'chess-studio-api-staging.shadowops.dpdns.org/api/ready',
+        'chess-studio-api-staging.shadowops.dpdns.org/api/release',
         'python3 -S scripts/grafana_live_check.py',
     ):
         if token not in live_workflow:
