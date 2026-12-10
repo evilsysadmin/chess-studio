@@ -109,22 +109,26 @@ jobs:
   browser-login:
     name: Browser · public production login
     # Never create accounts from pull requests or periodic watchdog no-ops.
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.name == 'Deploy to production' || github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.name == 'Deploy to production' || github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: e2e/package-lock.json
-      - name: Install pinned Chromium smoke dependencies
-        run: |
-          npm ci --prefix e2e --ignore-scripts
-          e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Restore exact browser smoke dependencies
+        uses: ./.github/actions/cache-node-modules
+        with:
+          working-directory: e2e
+          lockfile: e2e/package-lock.json
+          node-version: '22'
+      - name: Install pinned Chromium
+        run: e2e/node_modules/.bin/playwright install --with-deps chromium
       - name: Restore OCI SDK for disposable browser identity
         uses: ./.github/actions/setup-oci-sdk
       - name: Load browser invite if not configured
