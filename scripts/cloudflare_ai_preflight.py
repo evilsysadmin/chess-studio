@@ -400,21 +400,27 @@ def static_check() -> list[str]:
         "oci_production_tunnel.py route-check --target oci",
         "python3 scripts/oci_production_runtime.py sync-current",
         'oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"',
-        'oci_production_tunnel.py activate --sha "$DEPLOY_SHA"',
         "Verify production backend readiness and build identity",
+        'oci_production_tunnel.py activate --sha "$DEPLOY_SHA"',
     )
     for needle in ordered:
         require(backend_action, needle, "shared OCI backend contract", errors)
     for before, after in zip(ordered, ordered[1:]):
         require_order(backend_action, before, after, "shared OCI backend ordering", errors)
+    public_probe = (ROOT / "scripts/oci_production_tunnel.py").read_text(encoding="utf-8")
     for needle in (
-        'https://chess-studio-api.shadowops.dpdns.org/api',
-        'ready.get(\'storage\') == \'mongo\'',
-        'str(release.get(\'build\') or \'\').lower() == expected',
-        'for attempt in {1..60}',
-        '[[ "$gate_ok" == true ]]',
+        "NoRedirect()",
+        "response.status != 200 or response.geturl() != url",
+        'ready.get("storage") == "mongo"',
+        'str(release.get("build") or "").lower() == expected_sha',
+        "wait_public_sha(expected_sha)",
+        "require_go=True",
     ):
-        require(backend_action, needle, "shared public attestation", errors)
+        require(public_probe, needle, "shared strict public attestation", errors)
+    require_order(public_probe, "wait_public_sha(expected_sha)", "require_go=True",
+                  "public identity before PvP transport", errors)
+    if "for attempt in {1..60}" in backend_action:
+        errors.append("duplicate production backend polling loop")
     for workflow in (promotion, rollback, backend_action):
         for retired in ('RENDER_API_KEY', 'render_production_deploy.py', 'oci_production_tunnel.py render'):
             if retired in workflow:
