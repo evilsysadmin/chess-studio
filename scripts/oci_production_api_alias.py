@@ -48,11 +48,18 @@ def with_alias(config):
             if rule.get("originRequest") == {}:
                 rule.pop("originRequest")
         return result
+    # The staging alias has its own lifecycle. Accept exactly the known
+    # layouts with or without it, and never add/remove it here.
+    has_staging = any(rule.get("hostname") == tunnel.STAGING_API_ALIAS for rule in rules)
+    if not has_staging:
+        canonical = [rule for rule in canonical if rule.get("hostname") != tunnel.STAGING_API_ALIAS]
+        legacy = [rule for rule in legacy if rule.get("hostname") != tunnel.STAGING_API_ALIAS]
     require(normalized(rules) in (normalized(legacy), normalized(canonical)))
     if normalized(rules) == normalized(canonical):
         return config
     updated = copy.deepcopy(config)
-    updated["ingress"].insert(len(rules) - 1, new)
+    position = next(i for i, rule in enumerate(canonical) if rule.get("hostname") == ALIAS)
+    updated["ingress"].insert(position, new)
     return updated
 
 
@@ -196,9 +203,12 @@ def self_test():
     base["ingress"] = [rule for rule in base["ingress"] if rule.get("hostname") != ALIAS]
     candidate = with_alias(base)
     assert candidate == canonical
-    assert candidate["ingress"][:-2] == base["ingress"][:-1]
-    assert candidate["ingress"][-2]["hostname"] == ALIAS
-    assert candidate["ingress"][-2]["service"] == "http://127.0.0.1:4100"
+    assert [rule for rule in candidate["ingress"] if rule.get("hostname") != ALIAS] == base["ingress"]
+    assert candidate["ingress"][3]["hostname"] == ALIAS
+    assert candidate["ingress"][3]["service"] == "http://127.0.0.1:4100"
+    before_staging = copy.deepcopy(base)
+    before_staging["ingress"] = [rule for rule in base["ingress"] if rule.get("hostname") != tunnel.STAGING_API_ALIAS]
+    assert with_alias(before_staging)["ingress"] == [rule for rule in canonical["ingress"] if rule.get("hostname") != tunnel.STAGING_API_ALIAS]
     assert candidate["ingress"][-1] == base["ingress"][-1]
     assert with_alias(candidate) == candidate
     wrong = copy.deepcopy(base)

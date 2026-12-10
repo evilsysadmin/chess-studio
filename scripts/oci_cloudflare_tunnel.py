@@ -24,6 +24,7 @@ from typing import Any
 CF_API = "https://api.cloudflare.com/client/v4"
 ZONE_NAME = "shadowops.dpdns.org"
 API_HOSTNAME = "api-staging.chess-studio.shadowops.dpdns.org"
+STAGING_API_ALIAS = "chess-studio-api-staging.shadowops.dpdns.org"
 PRODUCTION_API_HOSTNAME = "api.chess-studio.shadowops.dpdns.org"
 PRODUCTION_API_ALIAS = "chess-studio-api.shadowops.dpdns.org"
 SSH_HOSTNAME = "ssh-chess-studio-staging.shadowops.dpdns.org"
@@ -146,6 +147,11 @@ def desired_ingress() -> dict[str, object]:
                 {
                     "hostname": PRODUCTION_API_ALIAS,
                     "service": "http://127.0.0.1:4100",
+                    "originRequest": {},
+                },
+                {
+                    "hostname": STAGING_API_ALIAS,
+                    "service": "http://127.0.0.1:4000",
                     "originRequest": {},
                 },
                 {"service": "http_status:404"},
@@ -357,7 +363,7 @@ def zone_id() -> str:
     return str(matches[0]["id"])
 
 
-def ensure_dns(tunnel_id: str, hostname: str) -> None:
+def ensure_dns(tunnel_id: str, hostname: str, *, refuse_retarget: bool = False) -> None:
     zid = zone_id()
     query = urllib.parse.urlencode({"name": hostname, "per_page": "100"})
     result = cf_request("GET", f"/zones/{zid}/dns_records?{query}")
@@ -383,6 +389,8 @@ def ensure_dns(tunnel_id: str, hostname: str) -> None:
         if current == desired["content"] and bool(row.get("proxied")):
             action = "unchanged"
         else:
+            if refuse_retarget:
+                raise SystemExit("Existing staging alias differs; refusing DNS retarget")
             cf_request("PATCH", f"/zones/{zid}/dns_records/{row['id']}", desired)
             action = "updated"
     print(f"Cloudflare DNS {action}: {hostname} -> {desired['content']}")
@@ -411,13 +419,13 @@ def wait_public_ready(timeout: int = 120) -> None:
     while time.monotonic() < deadline:
         try:
             request = urllib.request.Request(
-                f"https://{API_HOSTNAME}/api/ready",
+                f"https://{STAGING_API_ALIAS}/api/ready",
                 headers={"Accept": "application/json", "User-Agent": "chess-studio-oci-cutover/1"},
             )
             with urllib.request.urlopen(request, timeout=10) as response:
                 body = json.loads(response.read())
             if isinstance(body, dict) and body.get("ok") is True and body.get("storage") == "mongo":
-                print(f"OCI staging public readiness OK: https://{API_HOSTNAME}/api/ready")
+                print(f"OCI staging public readiness OK: https://{STAGING_API_ALIAS}/api/ready")
                 return
             last = f"unexpected payload {body!r}"
         except Exception as exc:  # bounded diagnostic; no secrets in this request
@@ -428,6 +436,7 @@ def wait_public_ready(timeout: int = 120) -> None:
 
 def reconcile(oci: Any) -> None:
     assert_ssh_hostname_tls_shape(SSH_HOSTNAME)
+    assert_ssh_hostname_tls_shape(STAGING_API_ALIAS)
     config = oci_config(oci)
     assert_no_public_ssh_ingress(oci, config)
     tunnel_id = ensure_tunnel()
@@ -437,10 +446,11 @@ def reconcile(oci: Any) -> None:
     start_connector(oci, config, namespace, bucket, object_name)
     wait_connection(tunnel_id)
     ensure_dns(tunnel_id, API_HOSTNAME)
+    ensure_dns(tunnel_id, STAGING_API_ALIAS, refuse_retarget=True)
     ensure_dns(tunnel_id, SSH_HOSTNAME)
     wait_edge_tls(SSH_HOSTNAME)
     wait_public_ready()
-    print(f"CHESS_STUDIO_OCI_TUNNEL_OK tunnel_id={tunnel_id} api_hostname={API_HOSTNAME} ssh_hostname={SSH_HOSTNAME}")
+    print(f"CHESS_STUDIO_OCI_TUNNEL_OK tunnel_id={tunnel_id} api_hostname={STAGING_API_ALIAS} ssh_hostname={SSH_HOSTNAME}")
 
 
 def self_test() -> None:
@@ -462,6 +472,10 @@ def self_test() -> None:
     assert_ssh_hostname_tls_shape(PRODUCTION_API_ALIAS)
     assert rules[3]["hostname"] == PRODUCTION_API_ALIAS
     assert rules[3]["service"] == rules[1]["service"]
+    assert_ssh_hostname_tls_shape(STAGING_API_ALIAS)
+    assert rules[4]["hostname"] == STAGING_API_ALIAS
+    assert rules[4]["service"] == rules[0]["service"]
+    assert rules[4]["service"] != rules[3]["service"]
     assert rules[-1]["service"] == "http_status:404"
     command = host_command("namespace", RUNTIME_BUCKET, TOKEN_OBJECT)
     assert "--token-file" in command
