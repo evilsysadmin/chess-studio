@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Move Render staging runtime config through private OCI Object Storage.
+"""Shared OCI runtime contract and historical read-only migration helpers.
 
-The control plane sees only metadata. Secret values move from Render staging
-to a non-versioned, private OCI bucket and are then fetched by the A1 itself
-using an instance principal. OCI Run Command never carries application secrets.
+Canonical runtime changes consume CURRENT Vault plus versioned Git configuration.
+The retired provider-to-Object-Storage publish/install path is not available.
 """
 from __future__ import annotations
 
@@ -11,7 +10,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -237,149 +235,6 @@ def resolve_staging_compartment(oci: Any, config: dict[str, str]) -> str:
     return str(matches[0].id)
 
 
-def publish(oci: Any, *, bucket_name: str, object_name: str) -> tuple[str, str, str]:
-    bucket_name = validate_storage_name("bucket", bucket_name)
-    object_name = validate_storage_name("object", object_name)
-    values = collect_render_values(resolve_render_staging())
-    payload = render_env_file(values)
-
-    config = oci_config(oci)
-    compartment_id = resolve_staging_compartment(oci, config)
-    client = oci.object_storage.ObjectStorageClient(config)
-    namespace = validate_storage_name(
-        "namespace", str(client.get_namespace(compartment_id=config["tenancy"]).data)
-    )
-    bucket = client.get_bucket(namespace, bucket_name).data
-    if str(getattr(bucket, "compartment_id", "")) != compartment_id:
-        raise SystemExit("Runtime bucket is not owned by the staging compartment")
-    if str(getattr(bucket, "public_access_type", "")) != "NoPublicAccess":
-        raise SystemExit("Runtime bucket must remain NoPublicAccess")
-    if str(getattr(bucket, "versioning", "")) != "Disabled":
-        raise SystemExit("Runtime bucket versioning must remain Disabled to avoid retaining old secret bundles")
-
-    client.put_object(
-        namespace,
-        bucket_name,
-        object_name,
-        payload,
-        content_length=len(payload),
-        content_type="text/plain",
-    )
-    head = client.head_object(namespace, bucket_name, object_name)
-    observed = int(head.headers.get("content-length", "-1"))
-    if observed != len(payload):
-        raise SystemExit(
-            f"Runtime object size verification failed: expected {len(payload)}, got {observed}"
-        )
-    print(
-        f"OCI runtime config published: bucket={bucket_name} object={object_name} "
-        f"keys={len(values)} bytes={len(payload)}"
-    )
-    return namespace, bucket_name, object_name
-
-
-def install_command(namespace: str, bucket_name: str, object_name: str) -> str:
-    namespace = validate_storage_name("namespace", namespace)
-    bucket_name = validate_storage_name("bucket", bucket_name)
-    object_name = validate_storage_name("object", object_name)
-    required = repr(REQUIRED_KEYS)
-    allowed = repr(ALLOWED_KEYS)
-    command = f"""set -euo pipefail
-
-tmp="$(mktemp /tmp/chess-studio-backend.env.XXXXXX)"
-trap 'rm -f "$tmp"' EXIT
-venv="${{HOME:-/tmp}}/.cache/chess-studio-oci-runtime"
-if [ ! -x "$venv/bin/python" ]; then
-  python3 -m venv "$venv"
-  "$venv/bin/pip" install --disable-pip-version-check --quiet 'oci=={OCI_SDK_VERSION}'
-fi
-RUNTIME_TMP="$tmp" RUNTIME_NAMESPACE={shlex.quote(namespace)} RUNTIME_BUCKET={shlex.quote(bucket_name)} RUNTIME_OBJECT={shlex.quote(object_name)} "$venv/bin/python" - <<'PY'
-import os
-import re
-from pathlib import Path
-import oci
-
-path = Path(os.environ["RUNTIME_TMP"])
-signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-client = oci.object_storage.ObjectStorageClient(config={{}}, signer=signer)
-response = client.get_object(
-    os.environ["RUNTIME_NAMESPACE"],
-    os.environ["RUNTIME_BUCKET"],
-    os.environ["RUNTIME_OBJECT"],
-)
-expected = int(response.headers.get("content-length", "0"))
-if expected <= 0 or expected > 65536:
-    raise SystemExit("invalid runtime object size")
-with path.open("wb") as handle:
-    for chunk in response.data.raw.stream(1024 * 1024, decode_content=False):
-        handle.write(chunk)
-if path.stat().st_size != expected:
-    raise SystemExit("runtime object truncated")
-os.chmod(path, 0o600)
-
-required = set({required})
-allowed = set({allowed})
-seen = set()
-text = path.read_text(encoding="utf-8")
-if "\\x00" in text or "\\r" in text:
-    raise SystemExit("runtime object contains forbidden control characters")
-for line in text.splitlines():
-    if not line or "=" not in line:
-        raise SystemExit("runtime object contains malformed line")
-    key, value = line.split("=", 1)
-    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or key not in allowed or key in seen:
-        raise SystemExit("runtime object contains unexpected or duplicate key")
-    if key in required and not value:
-        raise SystemExit("runtime object contains empty required value")
-    seen.add(key)
-if required - seen:
-    raise SystemExit("runtime object is missing required keys")
-PY
-test -s "$tmp"
-test -x {shlex.quote(RUNTIME_INSTALLER)}
-sudo --non-interactive {shlex.quote(RUNTIME_INSTALLER)} "$tmp"
-trap - EXIT
-"""
-    from oci_run_command import assert_nonsecret_command
-
-    assert_nonsecret_command(command)
-    return command
-
-
-def install(
-    oci: Any,
-    config: dict[str, str],
-    *,
-    namespace: str,
-    bucket_name: str,
-    object_name: str,
-) -> None:
-    from oci_run_command import diagnose_plugin, execute
-
-    diagnose_plugin(oci, config)
-    execute(
-        oci,
-        config,
-        install_command(namespace, bucket_name, object_name),
-        display_name="chess-studio-runtime-sync",
-        timeout=600,
-    )
-
-
-def sync(oci: Any, *, bucket_name: str, object_name: str) -> None:
-    namespace, bucket_name, object_name = publish(
-        oci, bucket_name=bucket_name, object_name=object_name
-    )
-    install(
-        oci,
-        oci_config(oci),
-        namespace=namespace,
-        bucket_name=bucket_name,
-        object_name=object_name,
-    )
-    print("OCI runtime config installed on staging")
-
-
 def self_test() -> None:
     sample = {key: f"value-{index}" for index, key in enumerate(REQUIRED_KEYS, start=1)}
     sample["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://otel.example.test"
@@ -429,37 +284,16 @@ def self_test() -> None:
         else:
             raise AssertionError("unsafe Object Storage names must be rejected")
 
-    command = install_command("chessnamespace", DEFAULT_BUCKET, DEFAULT_OBJECT)
-    assert "InstancePrincipalsSecurityTokenSigner" in command
-    assert RUNTIME_INSTALLER in command
-    assert "sudo --non-interactive" in command
-    assert "MONGO_URL=" not in command
-    assert "JWT_SECRET=" not in command
-    assert "CHESS_AI_SHARED_SECRET=" not in command
+    for retired in ("publish", "install", "install_command", "sync"):
+        assert retired not in globals(), f"retired runtime mutation helper: {retired}"
     print("OCI runtime config self-test: OK")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", nargs="?", choices=("publish", "sync"))
-    parser.add_argument("--bucket", default=DEFAULT_BUCKET)
-    parser.add_argument("--object", dest="object_name", default=DEFAULT_OBJECT)
-    parser.add_argument("--self-test", action="store_true")
-    args = parser.parse_args()
-    if args.self_test:
-        self_test()
-        return 0
-    if args.operation not in {"publish", "sync"}:
-        parser.error("operation publish or sync is required unless --self-test is used")
-    try:
-        import oci  # type: ignore
-    except ImportError as exc:
-        raise SystemExit("OCI Python SDK is required: pip install oci") from exc
-
-    if args.operation == "publish":
-        publish(oci, bucket_name=args.bucket, object_name=args.object_name)
-    else:
-        sync(oci, bucket_name=args.bucket, object_name=args.object_name)
+    parser.add_argument("--self-test", action="store_true", required=True)
+    parser.parse_args()
+    self_test()
     return 0
 
 
