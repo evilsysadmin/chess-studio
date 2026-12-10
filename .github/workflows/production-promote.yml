@@ -40,7 +40,7 @@ env:
   STAGING_API_URL: https://api-staging.chess-studio.shadowops.dpdns.org/api
   STAGING_AI_URL: https://ai-staging.shadowops.dpdns.org
   PRODUCTION_URL: https://chess-studio.shadowops.dpdns.org
-  PRODUCTION_API_URL: https://api.chess-studio.shadowops.dpdns.org/api
+  PRODUCTION_API_URL: https://chess-studio-api.shadowops.dpdns.org/api
   PRODUCTION_AI_URL: https://ai.shadowops.dpdns.org
 
 jobs:
