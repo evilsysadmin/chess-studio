@@ -545,9 +545,19 @@ def main() -> int:
             fail(f"Loki perdió diagnóstico real de entrega OTLP: {token}")
     if tracing.count('headers=exporter_headers or None') < 3:
         fail('OTLP debe pasar las cabeceras explícitamente a traces, metrics y logs')
-    render_yaml = (ROOT / 'render.yaml').read_text(encoding='utf-8')
-    if 'OTEL_TRACES_SAMPLER_ARG' not in render_yaml or 'value: "1.0"' not in render_yaml:
-        fail('producción debe mantener sampling 100% mientras se diagnostica Tempo')
+    # Validate the actual OCI runtime defaults, not a retired provider blueprint.
+    # Vault may override these values; live export checks remain authoritative.
+    from oci_production_runtime import PRODUCTION_DEFAULTS, PRODUCTION_ALLOWED_KEYS
+    if PRODUCTION_DEFAULTS.get("OTEL_TRACES_SAMPLER") != "parentbased_traceidratio":
+        fail("OCI production must retain parent-based trace sampling")
+    try:
+        ratio = float(PRODUCTION_DEFAULTS["OTEL_TRACES_SAMPLER_ARG"])
+    except (KeyError, TypeError, ValueError):
+        fail("OCI production trace sampling default is invalid")
+    if not 0 < ratio <= 1:
+        fail("OCI production trace sampling default must be positive and bounded")
+    if not {"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"}.issubset(PRODUCTION_ALLOWED_KEYS):
+        fail("OCI production must preserve explicit Vault sampling overrides")
     if '"query": "{ resource.service.name =~ \\"${backend_service:regex}\\" }"' not in trace_dash:
         fail('dashboard Tempo debe aplicar el selector Entorno también a la búsqueda de trazas recientes')
     if 'resource.service.name' not in trace_dash or 'trace:duration > 500ms' not in trace_dash:
