@@ -108,7 +108,7 @@ A staging deploy refreshes the stable wrapper from the accredited repository rev
 
 ## Isolated production runtime snapshot
 
-Temporary production uses a separate root-owned env file at `/etc/chess-studio/production/backend.env`. The one-time `production-runtime-bootstrap` operation reads the already-guarded Render production service and stores only the allow-listed backend runtime as the encrypted Vault secret `chess-studio-production-runtime-env`. The plaintext payload is never written to Git, Terraform state, GitHub output, or OCI Run Command.
+Production uses a separate root-owned env file at `/etc/chess-studio/production/backend.env`. The `production-runtime-bootstrap` operation now requires the existing encrypted OCI Vault secret `chess-studio-production-runtime-env`; it does not import from another provider. Missing Vault custody requires explicit OCI recovery. The plaintext payload is never written to Git, Terraform state, GitHub output, or OCI Run Command.
 
 `production-runtime-sync` asks the A1 to fetch that CURRENT secret with its Instance Principal, validates `MONGO_DB_NAME=chess_study`, `ENVIRONMENT=production`, production CORS and the absence of staging targets, then installs it mode 0600 through the narrow root-owned installer. Staging remains at `/etc/chess-studio/backend.env` with `MONGO_DB_NAME=chess_study_staging`.
 

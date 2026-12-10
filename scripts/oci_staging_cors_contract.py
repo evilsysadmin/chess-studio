@@ -309,12 +309,10 @@ mutating_operations = (
     "runtime-sync",
     "production-runtime-bootstrap",
     "production-runtime-sync",
-    "vault-bootstrap",
 )
 read_only_operations = (
     "diagnose",
     "backend-diagnose",
-    "mongo-target-diagnose",
     "mongo-network-diagnose",
     "smoke",
     "vault-validate",
@@ -328,7 +326,10 @@ assert "group: oci-staging-service-control" not in service_control, (
     "OCI service control must not use a private mutation mutex that can race staging mutations"
 )
 
+assert "RENDER_API_KEY" not in service_control
 for retired_operation in (
+    "mongo-target-diagnose",
+    "vault-bootstrap",
     "k3s-start",
     "k3s-status",
     "k3s-rollback",

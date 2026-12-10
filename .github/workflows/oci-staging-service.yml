@@ -6,7 +6,7 @@ on:
       operation:
         description: Service operation
         type: choice
-        options: [diagnose, backend-diagnose, mongo-target-diagnose, mongo-network-diagnose, reserved-egress, smoke, reboot-agent, deploy, bringup, runtime-sync, production-runtime-bootstrap, production-runtime-sync, vault-bootstrap, vault-validate, vault-validate-pending, vault-compare-current, vault-preview-current]
+        options: [diagnose, backend-diagnose, mongo-network-diagnose, reserved-egress, smoke, reboot-agent, deploy, bringup, runtime-sync, production-runtime-bootstrap, production-runtime-sync, vault-validate, vault-validate-pending, vault-compare-current, vault-preview-current]
         default: smoke
         required: true
       secret_key:
@@ -28,7 +28,7 @@ permissions:
 # diagnostics get a per-run group so they never queue behind an unrelated mutation.
 concurrency:
   group: >-
-    ${{ contains(fromJSON('["reserved-egress","reboot-agent","deploy","bringup","runtime-sync","production-runtime-bootstrap","production-runtime-sync","vault-bootstrap"]'), inputs.operation)
+    ${{ contains(fromJSON('["reserved-egress","reboot-agent","deploy","bringup","runtime-sync","production-runtime-bootstrap","production-runtime-sync"]'), inputs.operation)
         && 'oci-staging-mutations'
         || format('oci-staging-observe-{0}', github.run_id) }}
   cancel-in-progress: false
@@ -50,14 +50,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Setup Python for Render-only Mongo target diagnosis
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'mongo-target-diagnose'
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-
       - name: Restore cached OCI SDK toolchain
-        if: github.event_name == 'workflow_dispatch' && inputs.operation != 'mongo-target-diagnose'
+        if: github.event_name == 'workflow_dispatch'
         uses: ./.github/actions/setup-oci-sdk
         with:
           version: '2.185.2'
@@ -68,12 +62,6 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
         run: python3 -S scripts/oci_service_contracts.py "$OPERATION"
-
-      - name: Diagnose Render staging Mongo target
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'mongo-target-diagnose'
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-        run: python3 scripts/render_mongo_target_diagnose.py
 
       # Host/agent registration convergence belongs to the infrastructure apply.
       # Runtime sync materializes CURRENT Vault values plus versioned Git config
@@ -88,10 +76,8 @@ jobs:
           DEPLOY_REF: ${{ inputs.repo_ref || github.sha }}
         run: python3 scripts/oci_release_deploy.py deploy --repo-ref "$DEPLOY_REF"
 
-      - name: Bootstrap isolated production runtime snapshot into OCI Vault
+      - name: Require existing isolated production runtime snapshot in OCI Vault
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'production-runtime-bootstrap'
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: python3 scripts/oci_production_runtime.py bootstrap
 
       - name: Sync isolated production runtime snapshot to host
@@ -102,7 +88,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.operation == 'runtime-sync'
         env:
           EXPECTED_SHA: ${{ inputs.repo_ref || github.sha }}
-          STAGING_API_URL: https://api-staging.chess-studio.shadowops.dpdns.org/api
+          STAGING_API_URL: https://chess-studio-api-staging.shadowops.dpdns.org/api
         run: >-
           python3 scripts/verify_backend_staging.py
           --api-url "$STAGING_API_URL"
@@ -110,14 +96,8 @@ jobs:
           --attempts 20
           --interval 2
 
-      - name: Bootstrap missing OCI Vault values from Render staging
-        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'vault-bootstrap'
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-        run: python3 scripts/oci_vault_bootstrap.py bootstrap
-
       - name: Validate CURRENT OCI Vault runtime secrets
-        if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'vault-bootstrap' || inputs.operation == 'vault-validate')
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'vault-validate'
         run: python3 scripts/oci_vault_runtime.py validate
 
       - name: Validate one PENDING OCI Vault rotation
