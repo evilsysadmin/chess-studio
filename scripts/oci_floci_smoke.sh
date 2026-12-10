@@ -51,6 +51,32 @@ changes = [
     item for item in plan.get("resource_changes", [])
     if item.get("change", {}).get("actions") != ["no-op"]
 ]
+# Recovery data sources initially see no compartments, then discover the
+# compartments created by apply. Terraform reports a state-output-only diff.
+# Accept only those two named transitions, bound to the managed outputs.
+# Any real resource mutation still follows the strict versioning check below.
+if not changes:
+    import re
+    outputs = plan.get("output_changes", {})
+    allowed = {
+        "existing_infra_compartment_ocid": "infra_compartment_ocid",
+        "existing_staging_compartment_ocid": "staging_compartment_ocid",
+    }
+    effective = {name: delta for name, delta in outputs.items()
+                 if delta.get("actions") != ["no-op"]}
+    if not effective or not set(effective) <= set(allowed):
+        raise SystemExit("unexpected Floci output-only drift")
+    planned = plan.get("planned_values", {}).get("outputs", {})
+    for name, delta in effective.items():
+        value = delta.get("after")
+        if (delta.get("actions") != ["update"] or delta.get("before") != ""
+                or not isinstance(value, str)
+                or not re.fullmatch(r"ocid1\\.compartment\\.oc1\\.\\.[a-z0-9]+", value)
+                or value != planned.get(allowed[name], {}).get("value")
+                or delta.get("after_unknown") is not False):
+            raise SystemExit("unexpected Floci recovery output transition")
+    print("Accepted Floci recovery output discovery: zero resource changes")
+    sys.exit(0)
 if len(changes) != 1:
     summary = [(item.get("address"), item.get("change", {}).get("actions")) for item in changes]
     raise SystemExit(f"unexpected Floci drift: effective changes={summary}")
