@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: oci-staging-mutations
+  group: ${{ github.event_name == 'pull_request' && format('chess-api-alias-pr-{0}', github.event.pull_request.number) || 'oci-staging-mutations' }}
   cancel-in-progress: false
 jobs:
   contracts:
