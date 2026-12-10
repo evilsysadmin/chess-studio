@@ -490,8 +490,7 @@ def main() -> int:
     )
 
     # Production remains a daily release train over immutable staging accreditation.
-    # Changing the versioned hosting switch on main is an explicit immediate promotion event
-    # that reuses the same accreditation/gates instead of inventing a second deploy path.
+    # OCI is the only production target; a source/config push must not trigger promotion.
     for needle, label in (
         ("schedule:", "production daily schedule"),
         ("- cron: '0 6 * * *'", "production CEST UTC slot"),
@@ -501,11 +500,6 @@ def main() -> int:
         ("expected_schedule='0 7 * * *'", "production delayed CET admission"),
         ("Release train · 08:00 Europe/Madrid", "production Madrid release window"),
         ("workflow_dispatch:", "production manual hotfix path"),
-        ("push:", "production target-switch push path"),
-        ("branches: [main]", "production target-switch main-only trigger"),
-        ("- .github/production-deploy.env", "production target-switch path scope"),
-        ("$GITHUB_EVENT_NAME\" == push", "production target-switch immediate admission"),
-        ("Production target switch", "production target-switch audit notice"),
         ("La promoción manual sólo puede salir de main", "production manual main-only guard"),
         ("Resolve latest immutable staging accreditation", "production accreditation selector"),
         ("staging-promotion-accreditation", "production immutable staging proof"),
@@ -521,6 +515,8 @@ def main() -> int:
         errors,
     )
     forbid(promote, "Staging · preview", "production-promote escucha preview", errors)
+    forbid(promote, "\n  push:", "production promotion must not trigger on push", errors)
+    forbid(promote, "Production target switch", "retired provider switch must not trigger promotion", errors)
 
     # Staging AI is read-only accreditation downstream of canonical staging deploy.
     for needle, label in (

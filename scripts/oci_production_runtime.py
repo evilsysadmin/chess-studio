@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap and materialize an isolated temporary production runtime on OCI."""
+"""Require and materialize the isolated OCI production runtime from existing Vault custody."""
 from __future__ import annotations
 
 import argparse
@@ -221,56 +221,9 @@ def export_synthetic_invite(oci: Any) -> None:
     print("OCI_PRODUCTION_SYNTHETIC_INVITE_OK configured=true source=vault")
 
 
-def collect_render_production() -> bytes:
-    from oci_runtime_config import list_render_env_values
-    from render_production_deploy import resolve_and_validate
-
-    service_id, _service_name = resolve_and_validate()
-    actual = list_render_env_values(service_id)
-    effective = effective_production_values(actual)
-    if (
-        str(effective["ENABLE_EMAIL_RECOVERY"]).strip().lower() in TRUE_VALUES
-        and not str(effective.get("RESEND_API_KEY") or "").strip()
-    ):
-        print(
-            "OCI_PRODUCTION_RUNTIME_WARNING "
-            "email_recovery_enabled_without_resend_key=true parity=render"
-        )
-    return render_production_env(effective)
-
-
-def create_secret_details(
-    oci: Any,
-    *,
-    compartment_id: str,
-    key_id: str,
-    vault_id: str,
-    payload: bytes,
-) -> Any:
-    encoded = base64.b64encode(payload).decode("ascii")
-    return oci.vault.models.CreateSecretDetails(
-        compartment_id=compartment_id,
-        key_id=key_id,
-        secret_name=SECRET_NAME,
-        vault_id=vault_id,
-        description="Temporary Chess Studio production runtime lifted from guarded Render production.",
-        freeform_tags={
-            "application": "chess-studio",
-            "environment": "production",
-            "managed-by": "temporary-production-lift",
-        },
-        secret_content=oci.vault.models.Base64SecretContentDetails(
-            content_type="BASE64",
-            name=VERSION_NAME,
-            stage="CURRENT",
-            content=encoded,
-        ),
-    )
-
-
 def bootstrap(oci: Any) -> None:
     from oci_run_command import config_from_env, resolve_staging
-    from oci_vault_bootstrap import existing_secret_names, resolve_key_id
+    from oci_vault_bootstrap import existing_secret_names
     from oci_vault_runtime import resolve_vault_id
 
     config = config_from_env(oci)
@@ -282,24 +235,7 @@ def bootstrap(oci: Any) -> None:
         print(f"OCI_PRODUCTION_RUNTIME_BOOTSTRAP_EXISTS name={SECRET_NAME}")
         return
 
-    payload = collect_render_production()
-    key_id = resolve_key_id(oci, config, compartment_id, vault_id)
-    composite = oci.vault.VaultsClientCompositeOperations(client)
-    composite.create_secret_and_wait_for_state(
-        create_secret_details(
-            oci,
-            compartment_id=compartment_id,
-            key_id=key_id,
-            vault_id=vault_id,
-            payload=payload,
-        ),
-        wait_for_states=["ACTIVE"],
-        waiter_kwargs={"max_interval_seconds": 5, "max_wait_seconds": 300},
-    )
-    final = existing_secret_names(oci, client, compartment_id, vault_id)
-    if SECRET_NAME not in final:
-        raise SystemExit("Production runtime Vault bootstrap did not persist the secret")
-    print(f"OCI_PRODUCTION_RUNTIME_BOOTSTRAP_OK name={SECRET_NAME} bytes={len(payload)}")
+    raise SystemExit("OCI production runtime Vault bundle missing; explicit OCI recovery required")
 
 
 def host_sync_command(vault_id: str) -> str:
