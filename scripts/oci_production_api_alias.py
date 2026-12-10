@@ -8,6 +8,9 @@ import base64
 import copy
 import json
 import re
+import socket
+import ssl
+import urllib.error
 import sys
 import time
 import urllib.parse
@@ -17,7 +20,7 @@ from unittest.mock import patch
 import oci_cloudflare_tunnel as tunnel
 import production_deploy_target as deploy
 
-ALIAS = "chess-studio-api.shadowops.dpdns.org"
+ALIAS = tunnel.PRODUCTION_API_ALIAS
 LEGACY = tunnel.PRODUCTION_API_HOSTNAME
 ORIGIN = "https://chess-studio.shadowops.dpdns.org"
 
@@ -32,11 +35,11 @@ def with_alias(config):
     require(isinstance(config, dict))
     rules = config.get("ingress")
     require(isinstance(rules, list))
-    legacy = tunnel.desired_ingress()["config"]["ingress"]
-    canonical = copy.deepcopy(legacy)
-    new = copy.deepcopy(legacy[1])
-    new["hostname"] = ALIAS
-    canonical.insert(len(canonical) - 1, new)
+    canonical = tunnel.desired_ingress()["config"]["ingress"]
+    legacy = [rule for rule in canonical if rule.get("hostname") != ALIAS]
+    aliases = [rule for rule in canonical if rule.get("hostname") == ALIAS]
+    require(len(aliases) == 1 and aliases[0]["service"] == legacy[1]["service"])
+    new = copy.deepcopy(aliases[0])
     # Cloudflare may omit empty originRequest or supply it on the fallback.
     def normalized(items):
         result = copy.deepcopy(items)
@@ -120,10 +123,24 @@ def read(path):
 
 
 def check():
+    probe("ready", check_ready)
+    probe("release", check_release)
+    probe("jwks", check_jwks)
+    print("CHESS_API_ALIAS_PUBLIC_OK tls=verified ready=mongo release=verified jwks=public")
+    print("CHESS_API_ALIAS_CUTOVER_PENDING issuer=unchanged consumers=unchanged")
+
+
+def check_ready():
     ready = read("/api/ready")
     require(ready.get("ok") is True and ready.get("storage") == "mongo")
+
+
+def check_release():
     release = read("/api/release")
     require(re.fullmatch(r"[a-f0-9]{40}", str(release.get("build", ""))))
+
+
+def check_jwks():
     keys = read("/api/identity/jwks").get("keys")
     require(isinstance(keys, list) and 1 <= len(keys) <= 32)
     kids = set()
@@ -137,13 +154,48 @@ def check():
         raw = base64.urlsafe_b64decode(x + "=")
         require(len(raw) == 32 and base64.urlsafe_b64encode(raw).decode().rstrip("=") == x)
         kids.add(kid)
-    print("CHESS_API_ALIAS_PUBLIC_OK tls=verified ready=mongo release=verified jwks=public")
-    print("CHESS_API_ALIAS_CUTOVER_PENDING issuer=unchanged consumers=unchanged")
+
+
+
+class ProbeFailed(Exception):
+    pass
+
+
+def reason(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        code = exc.code
+        return f"http-{code}" if type(code) is int and 100 <= code <= 599 else "http-error"
+    if isinstance(exc, urllib.error.URLError):
+        exc = exc.reason
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "tls-certificate"
+    if isinstance(exc, ssl.SSLError):
+        return "tls-handshake"
+    if isinstance(exc, socket.gaierror):
+        return "dns"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, OSError):
+        return "network"
+    if isinstance(exc, (ValueError, TypeError, SystemExit)):
+        return "invalid-response"
+    return "unavailable"
+
+
+def probe(stage, action):
+    try:
+        action()
+    except (Exception, SystemExit) as exc:
+        # Fixed stage and reason only; never log a response body or exception text.
+        raise ProbeFailed(stage + " reason=" + reason(exc)) from None
 
 
 def self_test():
-    base = tunnel.desired_ingress()["config"]
+    canonical = tunnel.desired_ingress()["config"]
+    base = copy.deepcopy(canonical)
+    base["ingress"] = [rule for rule in base["ingress"] if rule.get("hostname") != ALIAS]
     candidate = with_alias(base)
+    assert candidate == canonical
     assert candidate["ingress"][:-2] == base["ingress"][:-1]
     assert candidate["ingress"][-2]["hostname"] == ALIAS
     assert candidate["ingress"][-2]["service"] == "http://127.0.0.1:4100"
@@ -167,6 +219,17 @@ def self_test():
                {"build": "a" * 40}, {"keys": [{"kty": "OKP", "crv": "Ed25519",
                "kid": "fixture", "x": x}]}]):
         check()
+    for exc, expected in ((urllib.error.URLError(ssl.SSLError("secret")), "tls-handshake"),
+                          (urllib.error.HTTPError("https://example.invalid", 502, "secret", {}, None), "http-502"),
+                          (SystemExit("secret"), "invalid-response")):
+        try:
+            def fail():
+                raise exc
+            probe("jwks", fail)
+        except ProbeFailed as error:
+            assert str(error) == "jwks reason=" + expected
+        else:
+            raise AssertionError("failed probe admitted")
     print("CHESS_API_ALIAS_CONTRACT_OK")
 
 
@@ -186,11 +249,14 @@ def main():
         try:
             check()
             return 0
-        except (Exception, SystemExit):
+        except ProbeFailed as exc:
             if time.monotonic() >= deadline:
-                print("CHESS_API_ALIAS_BLOCKED stage=public-readiness", file=sys.stderr)
+                print("CHESS_API_ALIAS_BLOCKED stage=" + str(exc), file=sys.stderr)
                 return 1
             time.sleep(3)
+        except (Exception, SystemExit):
+            print("CHESS_API_ALIAS_BLOCKED stage=internal", file=sys.stderr)
+            return 1
 
 
 if __name__ == "__main__":
