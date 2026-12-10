@@ -34,7 +34,7 @@ jobs:
       TRIGGER_EVENT: ${{ github.event_name }}
       UPSTREAM_EVENT: ${{ github.event.workflow_run.event || '' }}
       STAGING_URL: https://staging.chess-studio.shadowops.dpdns.org
-      STAGING_API_URL: https://api-staging.chess-studio.shadowops.dpdns.org/api
+      STAGING_API_URL: https://chess-studio-api-staging.shadowops.dpdns.org/api
       STAGING_AI_URL: https://ai-staging.shadowops.dpdns.org
 
     steps:

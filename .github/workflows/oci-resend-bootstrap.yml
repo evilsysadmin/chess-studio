@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           body="$RUNNER_TEMP/staging-release.json"
-          curl --fail --silent --show-error             -H 'Accept: application/json' -H 'Cache-Control: no-cache'             -o "$body" https://api-staging.chess-studio.shadowops.dpdns.org/api/release
+          curl --fail --silent --show-error             -H 'Accept: application/json' -H 'Cache-Control: no-cache'             -o "$body" https://chess-studio-api-staging.shadowops.dpdns.org/api/release
           staging_sha="$(python3 - "$body" <<'PY'
           import json, pathlib, re, sys
           value=str(json.loads(pathlib.Path(sys.argv[1]).read_text()).get("build") or "").lower()
@@ -66,7 +66,7 @@ jobs:
           python3 scripts/oci_vault_sync.py sync-current
           python3 scripts/oci_release_deploy.py deploy --repo-ref "$staging_sha"
           verify="$RUNNER_TEMP/staging-release-after.json"
-          curl --fail --silent --show-error             -H 'Accept: application/json' -H 'Cache-Control: no-cache'             -o "$verify" "https://api-staging.chess-studio.shadowops.dpdns.org/api/release?sha=$staging_sha"
+          curl --fail --silent --show-error             -H 'Accept: application/json' -H 'Cache-Control: no-cache'             -o "$verify" "https://chess-studio-api-staging.shadowops.dpdns.org/api/release?sha=$staging_sha"
           python3 - "$verify" "$staging_sha" <<'PY'
           import json, pathlib, sys
           actual=str(json.loads(pathlib.Path(sys.argv[1]).read_text()).get("build") or "").lower()

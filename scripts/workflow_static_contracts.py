@@ -269,7 +269,7 @@ def validate_resend_bootstrap_topology(root: Path = ROOT) -> None:
         "workflow_dispatch:",
         "bootstrap_sha:",
         "group: oci-staging-mutations",
-        "api-staging.chess-studio.shadowops.dpdns.org/api/release",
+        "chess-studio-api-staging.shadowops.dpdns.org/api/release",
         "python3 scripts/oci_vault_sync.py sync-current",
         'python3 scripts/oci_release_deploy.py deploy --repo-ref "$staging_sha"',
     )
