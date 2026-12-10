@@ -1,0 +1,46 @@
+name: Production · additive Chess API TLS alias
+on:
+  pull_request:
+    paths:
+      - scripts/oci_production_api_alias.py
+      - .github/workflows/production-api-alias.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/oci_production_api_alias.py
+      - .github/workflows/production-api-alias.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('chess-api-alias-pr-{0}', github.event.pull_request.number) || 'oci-staging-mutations' }}
+  cancel-in-progress: false
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -S scripts/oci_production_api_alias.py --self-test
+  alias:
+    needs: contracts
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/chess-studio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require current protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/chess-studio/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Add only the OCI production API alias and verify public TLS and JWKS
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 -S scripts/oci_production_api_alias.py provision

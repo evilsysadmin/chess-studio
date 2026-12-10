@@ -159,6 +159,7 @@ Para producción pública, un fallo del synthetic es una señal operativa, no ru
 | `observability-live.yml` | Comprueba cada hora y tras publicar dashboards que señales de host/backend llegan a Grafana; sólo lectura. |
 | `production-frontend-watchdog.yml` | Vigila el frontend público cada 5 min y dispone de self-heal acotado, serializado con promoción para no competir con un deploy. |
 | `production-target-smoke.yml` | Smoke read-only del target de producción, gameplay y ruta pública tras un tren de producción exitoso, cambios del selector/helpers o invocación manual. Los trenes fallidos/cancelados no acreditan un smoke posrelease. |
+| `production-api-alias.yml` | Alta aditiva del alias TLS de Chess API en OCI; contratos offline en PR, mutación acotada en main vigente, preserva el CNAME antiguo y verifica readiness, release y JWKS sin cambiar emisores ni consumidores. |
 
 ## Flujo
 
