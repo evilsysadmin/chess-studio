@@ -62,11 +62,10 @@ Lección operativa: no resolver falsos positivos de CI debilitando el gate a cie
 | `staging-deploy.yml` | Revalida superficie y supersede antes de mutar. El prepare resuelve **una sola vez** el diff contra la última generación completa de staging y de ahí deriva Pawn Slug, Resend y continuity. Tras backend + Pages + Worker + smoke, el summary despacha Resend/continuity sólo cuando su flag es verdadero; si no, esos workflows ni siquiera nacen. PRs docs/tests/CI-only siguen siendo no-op y un no-op no acredita producción. |
 | `staging-deploy-continuity.yml` | Drill explícito/manual/reusable de continuidad blue/green. Ya no escucha cada staging: `staging-deploy.yml` lo despacha sólo cuando el diff durable desde la última generación completa toca backend/runtime/deploy. Conserva guard de current-main antes de ejecutar. |
 | `staging-ai-worker.yml` | **Staging · accreditation**: antes de acreditar un run automático exige que el upstream tenga verdes prepare + backend + frontend + Worker + ambos smokes + summary; un run superseded/no-op no puede emitir credencial. Los helpers de control-plane se ejecutan desde el SHA del propio workflow, no desde el SHA desplegado, para que una mejora de acreditación pueda validar generaciones anteriores sin depender de código aún ausente allí. Después valida lineage y emite la acreditación inmutable. No despliega ningún Worker. |
-| `production-promote.yml` | Promueve sólo un SHA acreditado. Worker Terraform `plan/apply` permanece aquí; el backend se selecciona mediante el interruptor versionado `.github/production-deploy.env` (`render|oci`) y el helper de ruta posee el CNAME del API. Pages continúa después sobre el mismo SHA. |
+| `production-promote.yml` | Promueve sólo un SHA acreditado a OCI. Worker Terraform `plan/apply` permanece aquí; el helper comprueba la propiedad de las rutas DNS existentes sin retarget. Pages continúa después sobre el mismo SHA. |
 | `production-release-schedule-watch.yml` | Sonda independiente de sólo lectura: a las 13:30 UTC comprueba si hoy se admitió el slot 08:00 Europe/Madrid mediante el job de gate, sin confundir el cron compañero verde con una promoción. Falla si no hay slot admitido; no despacha ni modifica producción. Su propio cron también puede retrasarse. |
 | `production-rollback.yml` | Rollback manual a un SHA conocido. Blast radius distinto: no fusionar con promote. |
 | `staging-preview.yml` | Preview/restauración manual frontend-only sobre staging; no acredita ni entra en producción. Usa deps exactas + Wrangler cacheado. |
-| `render-production-guardrail.yml` | Guardrail específico de auto-deploy/configuración Render producción. |
 
 El prebuild especulativo de frontend en Main admission usa `npm ci` acotado a 300 s sin Actions cache (incidente de egress agotado el 2026-10-30). Si falla, el job es best-effort y staging conserva su build canónico de fallback con cache; la acreditación Quality y los controles de SHA no se relajan.
 
@@ -84,7 +83,7 @@ El prebuild especulativo de frontend en Main admission usa `npm ci` acotado a 30
 
 Docker/Compose es el runtime canónico de la A1 Always Free. K3s/Flux queda en **HOLD experimental**: sus scripts y manifests pueden conservarse como laboratorio reproducible, pero no se exponen desde el front-door operativo, no participan en release/recovery ordinario y no deben condicionar staging ni producción. Sólo se reevalúa Kubernetes si aparecen requisitos reales de HA/multinodo, scheduling, autoscaling o una topología de servicios que Compose ya no resuelva.
 
-Render staging está retirado del plano de despliegue: el **release canónico y `runtime-sync` consumen Vault + Git y no consultan Render**, y ya no existe un workflow capaz de reconciliar, reanudar o desplegar el antiguo servicio staging. El cutover inicial a CURRENT Vault ya está acreditado; su workflow/helper one-shot se retiraron para que una migración histórica no permanezca como superficie operativa activa. Render producción permanece independiente y no forma parte de esta retirada.
+Render staging está retirado del plano de despliegue: el **release canónico y `runtime-sync` consumen Vault + Git y no consultan Render**, y ya no existe un workflow capaz de reconciliar, reanudar o desplegar el antiguo servicio staging. El cutover inicial a CURRENT Vault ya está acreditado; su workflow/helper one-shot se retiraron para que una migración histórica no permanezca como superficie operativa activa. Producción también utiliza exclusivamente OCI desde #6351; no quedan releases ni guardrails activos del proveedor anterior.
 
 
 ## Publicación inmutable Star Adventures
@@ -269,9 +268,9 @@ Métrica de éxito de la simplificación: menos tiempo y menos branching en el c
 El objetivo no es tener el mínimo número de YAML, sino **mínimo estado, mínima dependencia externa por ejecución y dominios de fallo claros**.
 
 
-## Interruptor temporal de producción
+## Producción exclusivamente OCI
 
-`.github/production-deploy.env` contiene un único `DEPLOY_TARGET=render|oci`. Es deliberadamente distinto de `DEPLOY_ENV`: ambos targets ejecutan producción y usan la configuración/BD de producción. El workflow valida el archivo antes de cualquier mutación. El CNAME público del API ya no pertenece a Terraform; `scripts/oci_production_tunnel.py` lo conmuta sólo después de acreditar el SHA exacto en el target elegido. El rollback de producción siempre restaura primero la ruta del API a Render.
+`.github/production-deploy.env` fija `DEPLOY_TARGET=oci`; otros destinos se rechazan. La promoción programada o manual y el rollback explícito utilizan el Vault OCI existente, la misma ruta de túnel y un SHA acreditado. `scripts/oci_production_tunnel.py` verifica la propiedad DNS antes del deploy y la identidad pública después; los releases no retargetean DNS. El rollback acepta un receipt previo de promoción OCI, no una acreditación histórica de otro proveedor. La retirada del guardrail de Render elimina su cron y su acceso operativo a credenciales.
 
 ## Chronicles y Tactics · capturas fuera de Chess Studio
 
