@@ -67,14 +67,30 @@ if not changes:
     if not effective or not set(effective) <= set(allowed):
         raise SystemExit("unexpected Floci output-only drift")
     planned = plan.get("planned_values", {}).get("outputs", {})
+    resources = plan.get("planned_values", {}).get("root_module", {}).get("resources", [])
+    managed = {item.get("address"): item.get("values", {})
+               for item in resources}
     for name, delta in effective.items():
         value = delta.get("after")
-        if (delta.get("actions") != ["update"] or delta.get("before") != ""
-                or not isinstance(value, str)
-                or not re.fullmatch(r"ocid1\\.compartment\\.oc1\\.\\.[a-z0-9]+", value)
-                or value != planned.get(allowed[name], {}).get("value")
-                or delta.get("after_unknown") is not False):
-            raise SystemExit("unexpected Floci recovery output transition")
+        expected_output = allowed[name]
+        address = "oci_identity_compartment." + expected_output.split("_")[0]
+        resource = managed.get(address) or {}
+        # Terraform can omit after_unknown for a known scalar. Bind the
+        # result directly to the managed compartment as well as its output.
+        checks = {
+            "action": delta.get("actions") == ["update"],
+            "before": delta.get("before") == "",
+            "format": isinstance(value, str) and bool(re.fullmatch(
+                r"ocid1\.compartment\.oc1\.\.[a-z0-9]+", value)),
+            "managed": value == resource.get("id"),
+            "known": delta.get("after_unknown", False) is False,
+            "output": expected_output not in planned or
+                value == planned[expected_output].get("value"),
+        }
+        failed = sorted(key for key, ok in checks.items() if not ok)
+        if failed:
+            raise SystemExit("unexpected Floci recovery output transition: " +
+                             name + " checks=" + ",".join(failed))
     print("Accepted Floci recovery output discovery: zero resource changes")
     sys.exit(0)
 if len(changes) != 1:
