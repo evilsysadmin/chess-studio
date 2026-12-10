@@ -72,14 +72,14 @@ def ensure_dns_target(target: str, *, comment: str) -> None:
     print(f"Cloudflare production DNS {action}: {PRODUCTION_API_HOSTNAME} -> {target}")
 
 
-def current_dns_target() -> str:
+def current_dns_target(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
     zid = tunnel.zone_id()
-    query = urllib.parse.urlencode({"name": PRODUCTION_API_HOSTNAME, "per_page": "100"})
+    query = urllib.parse.urlencode({"name": hostname, "per_page": "100"})
     result = tunnel.cf_request("GET", f"/zones/{zid}/dns_records?{query}")
     rows = [row for row in (result if isinstance(result, list) else []) if isinstance(row, dict)]
     if len(rows) != 1:
         raise SystemExit(
-            f"Expected exactly one DNS record for {PRODUCTION_API_HOSTNAME}; found {len(rows)}"
+            f"Expected exactly one DNS record for {hostname}; found {len(rows)}"
         )
     row = rows[0]
     if row.get("type") != "CNAME" or not bool(row.get("proxied")):
@@ -111,9 +111,9 @@ def assert_configured_route(target: str) -> str:
     return actual
 
 
-def attest_public_current() -> str:
-    ready = read_json(f"https://{PRODUCTION_API_HOSTNAME}/api/ready")
-    release = read_json(f"https://{PRODUCTION_API_HOSTNAME}/api/release")
+def attest_public_current(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
+    ready = read_json(f"https://{hostname}/api/ready")
+    release = read_json(f"https://{hostname}/api/release")
     build = str(release.get("build") or "").strip().lower()
     if ready.get("ok") is not True or ready.get("storage") != "mongo":
         raise SystemExit(f"Production API readiness failed: {ready!r}")
@@ -124,8 +124,13 @@ def attest_public_current() -> str:
 
 
 def status(target: str) -> None:
-    assert_configured_route(target)
-    build = attest_public_current()
+    expected = assert_configured_route(target)
+    hostname = PRODUCTION_API_HOSTNAME
+    if target == "oci":
+        hostname = tunnel.PRODUCTION_API_ALIAS
+        if current_dns_target(hostname) != expected:
+            raise SystemExit("Production API alias is not on the configured OCI route")
+    build = attest_public_current(hostname)
     print(f"CHESS_STUDIO_PRODUCTION_TARGET_SMOKE_OK target={target} sha={build}")
 
 
@@ -229,6 +234,23 @@ def self_test() -> None:
     assert rules[-1]["service"] == "http_status:404"
     assert RENDER_API_CNAME_TARGET.endswith(".onrender.com")
     assert PRODUCTION_FRONTEND_ORIGIN == "https://chess-studio.shadowops.dpdns.org"
+    from unittest.mock import patch
+    with patch(__name__ + ".assert_configured_route", return_value="same") as route, \
+         patch(__name__ + ".current_dns_target", return_value="same") as dns, \
+         patch(__name__ + ".attest_public_current", return_value="a" * 40) as attest:
+        status("oci")
+        dns.assert_called_once_with(tunnel.PRODUCTION_API_ALIAS)
+        attest.assert_called_once_with(tunnel.PRODUCTION_API_ALIAS)
+        dns.return_value = "different"
+        try:
+            status("oci")
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("divergent production alias accepted")
+        assert attest.call_count == 1
+        status("render")
+        attest.assert_called_with(PRODUCTION_API_HOSTNAME)
     assert "status" in ("prepare", "activate", "render", "status")
     print("OCI production tunnel self-test: OK")
 
