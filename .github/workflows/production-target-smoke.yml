@@ -47,7 +47,7 @@ jobs:
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
       OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
-      CHESS_SYNTHETIC_BASE_URL: https://api.chess-studio.shadowops.dpdns.org/api
+      CHESS_SYNTHETIC_BASE_URL: https://chess-studio-api.shadowops.dpdns.org/api
       CHESS_SYNTHETIC_USERNAME: ${{ secrets.CHESS_SYNTHETIC_USERNAME }}
       CHESS_SYNTHETIC_PASSWORD: ${{ secrets.CHESS_SYNTHETIC_PASSWORD }}
       CHESS_SYNTHETIC_GAMEPLAY: '1'
@@ -65,6 +65,10 @@ jobs:
           python3 -S scripts/production_deploy_target.py resolve
           --config .github/production-deploy.env
           --github-output "$GITHUB_OUTPUT"
+
+      - name: Preserve target-specific Render probe until rollback migration
+        if: steps.target.outputs.deploy_target == 'render'
+        run: echo "CHESS_SYNTHETIC_BASE_URL=https://api.chess-studio.shadowops.dpdns.org/api" >> "$GITHUB_ENV"
 
       - name: Validate read-only production route helper
         run: python3 -S scripts/oci_production_tunnel.py --self-test

@@ -52,7 +52,7 @@ jobs:
       GRAFANA_SLO_MAX_P95_MS: ${{ vars.GRAFANA_SLO_MAX_P95_MS || '3000' }}
       GRAFANA_SLO_MAX_HOST_RAM_PERCENT: ${{ vars.GRAFANA_SLO_MAX_HOST_RAM_PERCENT || '90' }}
       GRAFANA_SLO_MIN_REQUESTS_15M: ${{ vars.GRAFANA_SLO_MIN_REQUESTS_15M || '20' }}
-      STAGING_API_URL: https://api-staging.chess-studio.shadowops.dpdns.org/api
+      STAGING_API_URL: https://chess-studio-api-staging.shadowops.dpdns.org/api
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,9 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           for url in \
-            "https://api.chess-studio.shadowops.dpdns.org/api/ready" \
-            "https://api-staging.chess-studio.shadowops.dpdns.org/api/ready" \
-            "https://api-staging.chess-studio.shadowops.dpdns.org/api/release"
+            "https://chess-studio-api.shadowops.dpdns.org/api/ready" \
+            "https://chess-studio-api-staging.shadowops.dpdns.org/api/ready" \
+            "https://chess-studio-api-staging.shadowops.dpdns.org/api/release"
           do
             curl --fail --silent --show-error --max-time 10 "$url" >/dev/null
           done
