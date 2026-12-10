@@ -9,6 +9,7 @@ on:
       - scripts/production_deploy_target.py
       - scripts/oci_production_runtime.py
       - scripts/synthetic_health_check.py
+      - e2e/production-login-smoke.mjs
       - scripts/pvp_public_transport_probe.py
   push:
     branches: [main]
@@ -18,8 +19,9 @@ on:
       - scripts/oci_production_tunnel.py
       - scripts/production_deploy_target.py
       - scripts/synthetic_health_check.py
+      - e2e/production-login-smoke.mjs
   workflow_run:
-    workflows: [Deploy to production]
+    workflows: [Deploy to production, Production · frontend watchdog]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -30,13 +32,13 @@ permissions:
 
 concurrency:
   group: production-target-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   smoke:
     name: Public route + authenticated gameplay
     # Never probe as post-release proof after a failed/cancelled train.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Deploy to production')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -103,3 +105,45 @@ jobs:
         if: github.event_name != 'pull_request'
         run: python3 scripts/synthetic_health_check.py --timeout 75
 
+
+  browser-login:
+    name: Browser · public production login
+    # Never create accounts from pull requests or periodic watchdog no-ops.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.name == 'Deploy to production' || github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Restore exact browser smoke dependencies
+        uses: ./.github/actions/cache-node-modules
+        with:
+          working-directory: e2e
+          lockfile: e2e/package-lock.json
+          node-version: '22'
+      - name: Install pinned Chromium
+        run: e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Restore OCI SDK for disposable browser identity
+        uses: ./.github/actions/setup-oci-sdk
+      - name: Load browser invite if not configured
+        env:
+          CHESS_SYNTHETIC_INVITE_CODE: ${{ secrets.CHESS_SYNTHETIC_INVITE_CODE }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: |
+          if [ -n "$CHESS_SYNTHETIC_INVITE_CODE" ]; then
+            printf 'CHESS_SYNTHETIC_INVITE_CODE=%s\n' "$CHESS_SYNTHETIC_INVITE_CODE" >> "$GITHUB_ENV"
+          else
+            python3 scripts/oci_production_runtime.py export-synthetic-invite
+          fi
+      - name: Prove real Chromium login and delete disposable account
+        run: node e2e/production-login-smoke.mjs
