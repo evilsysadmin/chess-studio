@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
-"""Shared OCI runtime contract and historical read-only migration helpers.
+"""Shared OCI runtime configuration and private bundle metadata contracts.
 
 Canonical runtime changes consume CURRENT Vault plus versioned Git configuration.
-The retired provider-to-Object-Storage publish/install path is not available.
+No external provider migration or runtime mutation operations are available.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 from typing import Any
 
-RENDER_API = "https://api.render.com/v1"
-RENDER_SERVICE_NAME = "chess-study-backend-staging"
 OCI_COMPARTMENT_NAME = "chess-studio-staging"
 DEFAULT_BUCKET = "chess-studio-staging-runtime"
 DEFAULT_OBJECT = "backend.env"
@@ -71,125 +65,12 @@ def validate_storage_name(kind: str, value: str) -> str:
     return normalized
 
 
-def render_api(method: str, path: str) -> object:
-    request = urllib.request.Request(
-        f"{RENDER_API}{path}",
-        method=method,
-        headers={
-            "Authorization": f"Bearer {required_env('RENDER_API_KEY')}",
-            "Accept": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = response.read()
-            return json.loads(body) if body else {}
-    except urllib.error.HTTPError as exc:
-        raise SystemExit(f"Render API {method} {path}: HTTP {exc.code}") from None
-
-
-def unwrap_services(payload: object) -> list[dict[str, Any]]:
-    if not isinstance(payload, list):
-        return []
-    result: list[dict[str, Any]] = []
-    for row in payload:
-        if not isinstance(row, dict):
-            continue
-        candidate = row.get("service") if isinstance(row.get("service"), dict) else row
-        if isinstance(candidate, dict):
-            result.append(candidate)
-    return result
-
-
-def resolve_render_staging() -> str:
-    query = urllib.parse.urlencode({"name": RENDER_SERVICE_NAME, "limit": "20"})
-    rows = [
-        row
-        for row in unwrap_services(render_api("GET", f"/services?{query}"))
-        if str(row.get("name") or "") == RENDER_SERVICE_NAME and row.get("id")
-    ]
-    if len(rows) != 1:
-        raise SystemExit(
-            f"Expected exactly one Render staging service named {RENDER_SERVICE_NAME}; found {len(rows)}"
-        )
-    return str(rows[0]["id"])
-
-
-def read_render_env(service_id: str, key: str) -> str | None:
-    encoded = urllib.parse.quote(key, safe="")
-    try:
-        payload = render_api("GET", f"/services/{service_id}/env-vars/{encoded}")
-    except SystemExit as exc:
-        if "HTTP 404" in str(exc):
-            return None
-        raise
-    if not isinstance(payload, dict):
-        return None
-    row = payload.get("envVar") if isinstance(payload.get("envVar"), dict) else payload
-    value = row.get("value") if isinstance(row, dict) else None
-    return None if value is None else str(value)
-
-
 def validate_value(key: str, value: str, *, required: bool) -> str:
     if any(ch in value for ch in ("\x00", "\r", "\n")):
         raise SystemExit(f"Runtime value {key} contains forbidden control characters")
     if required and not value:
-        raise SystemExit(f"Render staging runtime value {key} is missing or empty")
+        raise SystemExit(f"OCI runtime value {key} is missing or empty")
     return value
-
-
-def unwrap_render_env_vars(payload: object) -> list[tuple[str, str]]:
-    if not isinstance(payload, list):
-        raise SystemExit("Render env vars response must be a list")
-    result: list[tuple[str, str]] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        row = item.get("envVar") if isinstance(item.get("envVar"), dict) else item
-        if not isinstance(row, dict):
-            continue
-        key = str(row.get("key") or "").strip()
-        if not key:
-            continue
-        value = row.get("value")
-        result.append((key, "" if value is None else str(value)))
-    return result
-
-
-def list_render_env_values(service_id: str) -> dict[str, str]:
-    values: dict[str, str] = {}
-    cursor = ""
-    while True:
-        query_args = {"limit": "100"}
-        if cursor:
-            query_args["cursor"] = cursor
-        query = urllib.parse.urlencode(query_args)
-        payload = render_api("GET", f"/services/{service_id}/env-vars?{query}")
-        rows = unwrap_render_env_vars(payload)
-        for key, value in rows:
-            if key in values:
-                raise SystemExit(f"Render staging contains duplicate runtime key: {key}")
-            values[key] = value
-        if not isinstance(payload, list) or len(payload) < 100:
-            break
-        last = payload[-1] if payload else {}
-        next_cursor = str(last.get("cursor") or "").strip() if isinstance(last, dict) else ""
-        if not next_cursor or next_cursor == cursor:
-            break
-        cursor = next_cursor
-    return values
-
-
-def collect_render_values(service_id: str) -> dict[str, str]:
-    available = list_render_env_values(service_id)
-    values: dict[str, str] = {}
-    for key in REQUIRED_KEYS:
-        values[key] = validate_value(key, available.get(key, ""), required=True)
-    for key in OPTIONAL_KEYS:
-        raw = available.get(key, "")
-        if raw:
-            values[key] = validate_value(key, raw, required=False)
-    return values
 
 
 def render_env_file(values: dict[str, str]) -> bytes:
@@ -245,17 +126,6 @@ def self_test() -> None:
     assert "OCI_PRIVATE_KEY" not in ALLOWED_KEYS
     assert "RESEND_API_KEY" in ALLOWED_KEYS
 
-    env_rows = unwrap_render_env_vars([
-        {"envVar": {"key": "MONGO_URL", "value": "mongodb://example"}, "cursor": "c1"},
-        {"key": "JWT_SECRET", "value": "secret", "cursor": "c2"},
-        {"envVar": {"key": "IGNORED", "value": None}},
-    ])
-    assert env_rows == [
-        ("MONGO_URL", "mongodb://example"),
-        ("JWT_SECRET", "secret"),
-        ("IGNORED", ""),
-    ]
-
     try:
         validate_value("JWT_SECRET", "bad\nvalue", required=True)
     except SystemExit:
@@ -284,7 +154,9 @@ def self_test() -> None:
         else:
             raise AssertionError("unsafe Object Storage names must be rejected")
 
-    for retired in ("publish", "install", "install_command", "sync"):
+    for retired in ("publish", "install", "install_command", "sync",
+                    "render_api", "resolve_render_staging", "read_render_env",
+                    "collect_render_values", "list_render_env_values"):
         assert retired not in globals(), f"retired runtime mutation helper: {retired}"
     print("OCI runtime config self-test: OK")
 
