@@ -19,7 +19,7 @@ import argparse
 import base64
 from typing import Any
 
-KEY_NAME = "chess-studio-staging-secrets"
+from oci_vault_inventory import existing_secret_names, resolve_key_id
 INITIAL_VERSION_NAME = "initial-render-migration"
 PRODUCTION_FALLBACK_KEYS = ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")
 
@@ -74,56 +74,6 @@ def collect_bootstrap_source() -> dict[str, str]:
     if inherited:
         print("OCI_VAULT_BOOTSTRAP_INHERITED_PRODUCTION keys=" + ",".join(inherited))
     return merged
-
-
-def resolve_key_id(
-    oci: Any,
-    config: dict[str, str],
-    compartment_id: str,
-    vault_id: str,
-) -> str:
-    vault_client = oci.key_management.KmsVaultClient(config)
-    vault = vault_client.get_vault(
-        vault_id,
-        retry_strategy=oci.retry.DEFAULT_RETRY_STRATEGY,
-    ).data
-    endpoint = str(getattr(vault, "management_endpoint", "") or "").strip()
-    if not endpoint:
-        raise SystemExit("staging Vault does not expose a management endpoint")
-    key_client = oci.key_management.KmsManagementClient(config, endpoint)
-    rows = oci.pagination.list_call_get_all_results(
-        key_client.list_keys,
-        compartment_id,
-    ).data
-    matches = [
-        row
-        for row in rows
-        if str(getattr(row, "display_name", "") or "") == KEY_NAME
-        and str(getattr(row, "lifecycle_state", "") or "").upper() == "ENABLED"
-    ]
-    if len(matches) != 1:
-        raise SystemExit(f"Expected exactly one ENABLED key named {KEY_NAME}; found {len(matches)}")
-    return str(matches[0].id)
-
-
-def existing_secret_names(
-    oci: Any,
-    client: Any,
-    compartment_id: str,
-    vault_id: str,
-) -> set[str]:
-    rows = oci.pagination.list_call_get_all_results(
-        client.list_secrets,
-        compartment_id,
-        vault_id=vault_id,
-    ).data
-    ignored_states = {"DELETED", "PENDING_DELETION"}
-    return {
-        str(getattr(row, "secret_name", None) or getattr(row, "name", None) or "")
-        for row in rows
-        if str(getattr(row, "lifecycle_state", "") or "").upper() not in ignored_states
-        and str(getattr(row, "secret_name", None) or getattr(row, "name", None) or "")
-    }
 
 
 def create_secret_details(
@@ -207,6 +157,8 @@ def bootstrap(oci: Any) -> None:
 
 
 def self_test() -> None:
+    from oci_vault_inventory import self_test as inventory_self_test
+    inventory_self_test()
     rows = (
         ("A", "secret-a"),
         ("B", "secret-b"),
