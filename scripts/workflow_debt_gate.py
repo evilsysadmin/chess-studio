@@ -70,7 +70,6 @@ INVENTORY = {
     'production-target-smoke.yml': 'delivery-observability',
     'production-api-alias.yml': 'infra-production-edge',
     'r2-assets-infra.yml': 'infra-assets',
-    'render-production-guardrail.yml': 'delivery-guardrail',
     'staging-ai-worker.yml': 'delivery-accreditation',
     'star-adventures-four-view-r2-copy.yml': 'infra-assets-integrity',
     'staging-deploy.yml': 'delivery-staging',
