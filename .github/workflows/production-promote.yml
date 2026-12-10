@@ -553,51 +553,10 @@ jobs:
           python3 -S scripts/oci_release_deploy.py --self-test
           python3 -S scripts/oci_production_tunnel.py --self-test
 
-      - name: Restore OCI SDK for production target
-        uses: ./.github/actions/setup-oci-sdk
-
-      - name: Require existing OCI production runtime snapshot
-        run: |
-          python3 scripts/oci_production_runtime.py bootstrap
-          python3 scripts/oci_production_tunnel.py route-check --target oci
-          python3 scripts/oci_production_runtime.py sync-current
-
-      - name: Deploy exact backend commit to OCI production
-        run: python3 scripts/oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"
-
-      - name: Verify existing OCI production API route and SHA
-        run: python3 scripts/oci_production_tunnel.py activate --sha "$DEPLOY_SHA"
-
       - name: Verify production backend readiness and build identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          gate_ok=false
-          for attempt in {1..60}; do
-            ready_body="$RUNNER_TEMP/production-ready-$attempt.json"
-            ready_status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 \
-              --output "$ready_body" --write-out '%{http_code}' \
-              -H 'Accept: application/json' -H 'Cache-Control: no-cache' \
-              "$PRODUCTION_API_URL/ready" || true)"
-            release_body="$RUNNER_TEMP/production-release-$attempt.json"
-            release_status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 \
-              --output "$release_body" --write-out '%{http_code}' \
-              -H 'Accept: application/json' -H 'Cache-Control: no-cache' \
-              "$PRODUCTION_API_URL/release?sha=$DEPLOY_SHA" || true)"
-            if [[ "$ready_status" == 200 && "$release_status" == 200 ]] && \
-              python3 - "$ready_body" "$release_body" "$DEPLOY_SHA" <<'PY'
-          import json, pathlib, sys
-          ready = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
-          release = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
-          expected = sys.argv[3].lower()
-          ok = ready.get('ok') is True and ready.get('storage') == 'mongo' and str(release.get('build') or '').lower() == expected
-          raise SystemExit(0 if ok else 1)
-          PY
-            then gate_ok=true; break; fi
-            echo "Production backend target=$DEPLOY_TARGET aún no acredita Mongo ready + $DEPLOY_SHA (intento $attempt/60)"
-            sleep 5
-          done
-          [[ "$gate_ok" == true ]] || { echo "::error::Production backend target=$DEPLOY_TARGET no acreditó SHA exacto"; exit 1; }
+        uses: ./.github/actions/deploy-oci-production-backend
+        with:
+          sha: ${{ env.DEPLOY_SHA }}
 
   pages:
     name: Production · Cloudflare Pages

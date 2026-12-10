@@ -289,44 +289,10 @@ jobs:
         with:
           ref: ${{ env.ORCHESTRATOR_SHA }}
 
-      - name: Restore OCI SDK
-        uses: ./.github/actions/setup-oci-sdk
-
-      - name: Require existing OCI runtime and DNS ownership
-        run: |
-          python3 scripts/oci_production_runtime.py bootstrap
-          python3 scripts/oci_production_tunnel.py route-check --target oci
-          python3 scripts/oci_production_runtime.py sync-current
-
-      - name: Deploy exact known-good backend commit
-        run: python3 scripts/oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"
-
-      - name: Verify existing OCI route and rollback SHA
-        run: python3 scripts/oci_production_tunnel.py activate --sha "$DEPLOY_SHA"
-
       - name: Verify production backend rollback identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          gate_ok=false
-          for attempt in {1..60}; do
-            ready="$RUNNER_TEMP/rollback-ready-$attempt.json"
-            release="$RUNNER_TEMP/rollback-release-$attempt.json"
-            ready_status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 --output "$ready" --write-out '%{http_code}' -H 'Cache-Control: no-cache' "$PRODUCTION_API_URL/ready" || true)"
-            release_status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 --output "$release" --write-out '%{http_code}' -H 'Cache-Control: no-cache' "$PRODUCTION_API_URL/release?sha=$DEPLOY_SHA" || true)"
-            if [[ "$ready_status" == 200 && "$release_status" == 200 ]] && python3 - "$ready" "$release" "$DEPLOY_SHA" <<'PY'
-          import json, pathlib, sys
-          ready = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
-          release = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
-          expected = sys.argv[3].lower()
-          ok = ready.get('ok') is True and ready.get('storage') == 'mongo' and str(release.get('build') or '').lower() == expected
-          raise SystemExit(0 if ok else 1)
-          PY
-            then gate_ok=true; break; fi
-            echo "Backend rollback propagando $DEPLOY_SHA (intento $attempt/60)"
-            sleep 5
-          done
-          [[ "$gate_ok" == true ]] || { echo '::error::Backend no acreditó el SHA de rollback'; exit 1; }
+        uses: ./.github/actions/deploy-oci-production-backend
+        with:
+          sha: ${{ env.DEPLOY_SHA }}
 
   pages:
     name: Rollback · Cloudflare Pages
