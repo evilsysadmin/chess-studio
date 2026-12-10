@@ -33,7 +33,7 @@ from cloudflare_health_contract import validate_health_payload  # noqa: E402
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_URLS = {
     "STAGING_URL": "https://staging.chess-studio.shadowops.dpdns.org",
-    "STAGING_API_URL": "https://api-staging.chess-studio.shadowops.dpdns.org/api",
+    "STAGING_API_URL": "https://chess-studio-api-staging.shadowops.dpdns.org/api",
     "STAGING_AI_URL": "https://ai-staging.shadowops.dpdns.org",
 }
 SURFACES = ("backend", "frontend", "worker")

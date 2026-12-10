@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-STAGING_API = "https://api-staging.chess-studio.shadowops.dpdns.org/api"
+STAGING_API = "https://chess-studio-api-staging.shadowops.dpdns.org/api"
 
 
 def require_proof(deploy_rc: int, probe_rc: int, public_attest: Callable[[], None]) -> str:

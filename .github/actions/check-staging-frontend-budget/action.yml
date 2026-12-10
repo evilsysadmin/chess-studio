@@ -11,5 +11,5 @@ runs:
     - uses: ./.github/actions/build-staging-frontend
       with:
         sha: ${{ github.sha }}
-        api-url: https://api-staging.chess-studio.shadowops.dpdns.org/api
+        api-url: https://chess-studio-api-staging.shadowops.dpdns.org/api
         repo-vars: ${{ inputs.repo-vars }}

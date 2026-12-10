@@ -12,7 +12,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-STAGING_RELEASE = "https://api-staging.chess-studio.shadowops.dpdns.org/api/release"
+STAGING_RELEASE = "https://chess-studio-api-staging.shadowops.dpdns.org/api/release"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
