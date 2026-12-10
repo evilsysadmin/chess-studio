@@ -245,10 +245,7 @@ def static_check() -> list[str]:
         ("Production · frontend build", "promotion frontend build lane"),
         ("production_deploy_target.py resolve", "versioned production target resolver"),
         ("DEPLOY_TARGET: ${{ needs.gate.outputs.deploy_target }}", "backend receives resolved target"),
-        ("if: env.DEPLOY_TARGET == 'render'", "Render target branch"),
-        ('python3 scripts/render_production_deploy.py --sha "$DEPLOY_SHA"', "Render exact commit deploy"),
-        ('python3 scripts/oci_production_tunnel.py render --sha "$DEPLOY_SHA"', "Render route activation"),
-        ("if: env.DEPLOY_TARGET == 'oci'", "OCI target branch"),
+        ('oci_production_tunnel.py route-check --target oci', "OCI DNS ownership preflight"),
         ("python3 scripts/oci_production_runtime.py bootstrap", "OCI production runtime bootstrap"),
         ("python3 scripts/oci_production_runtime.py sync-current", "OCI production runtime sync"),
         ('oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"', "OCI exact commit deploy"),
@@ -377,17 +374,16 @@ def static_check() -> list[str]:
         ("actions/workflows/production-promote.yml/runs", "rollback reads promotion history"),
         ("production-promotion-record", "rollback reads immutable release-train records"),
         ("payload.get('event') in {'schedule', 'workflow_dispatch', 'push'}", "rollback accepts current release-train provenance"),
-        ("run_event\" == 'workflow_run'", "rollback preserves historical automatic promotion provenance"),
-        ("legacy workflow_run head_sha", "rollback labels legacy provenance explicitly"),
+        ("payload.get('target') == 'oci'", "rollback requires OCI-specific provenance"),
         ("immutable production promotion record", "rollback labels release-train provenance explicitly"),
         ("compare/$DEPLOY_SHA...$ORCHESTRATOR_SHA", "rollback requires main ancestry"),
         ("Rollback · Cloudflare Worker", "rollback Worker stage"),
         ("--keep-vars", "rollback preserves Worker variables"),
         ("workers_dev = false", "rollback keeps workers.dev disabled"),
         ("El rollback no acepta un wrangler.toml que administre rutas/domains", "rollback refuses Worker route ownership"),
-        ("Rollback · Render backend", "rollback Render stage"),
-        ('render_production_deploy.py --sha "$DEPLOY_SHA"', "rollback exact Render SHA"),
-        ('oci_production_tunnel.py render --sha "$DEPLOY_SHA"', "rollback restores Render API route"),
+        ("Rollback · OCI backend", "rollback OCI stage"),
+        ('oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"', "rollback exact OCI SHA"),
+        ('oci_production_tunnel.py activate --sha "$DEPLOY_SHA"', "rollback attests existing OCI route"),
         ("Rollback · Cloudflare Pages", "rollback frontend stage"),
         ('path: rollback-source', "rollback builds exact historical source"),
         ('VITE_BUILD_SHA: ${{ env.DEPLOY_SHA }}', "rollback frontend exact SHA"),
@@ -398,6 +394,11 @@ def static_check() -> list[str]:
         ("Verify production frontend rollback identity", "rollback live frontend identity"),
     ):
         require(rollback, needle, label, errors)
+
+    for workflow in (promotion, rollback):
+        for retired in ('RENDER_API_KEY', 'render_production_deploy.py', 'oci_production_tunnel.py render'):
+            if retired in workflow:
+                errors.append('production workflow retains retired provider: ' + retired)
 
     for forbidden in (
         "terraform apply",

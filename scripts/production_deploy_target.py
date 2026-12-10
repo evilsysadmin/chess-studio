@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-ALLOWED_TARGETS = {"render", "oci"}
+ALLOWED_TARGETS = {"oci"}
 DEFAULT_CONFIG = Path(".github/production-deploy.env")
 
 
@@ -47,11 +47,9 @@ def self_test() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "target.env"
-        path.write_text("DEPLOY_TARGET=render\n", encoding="utf-8")
-        assert parse_config(path) == "render"
         path.write_text("# switch\nDEPLOY_TARGET=oci\n", encoding="utf-8")
         assert parse_config(path) == "oci"
-        for bad in ("DEPLOY_TARGET=banana\n", "DEPLOY_TARGET=oci\nEXTRA=nope\n", "oci\n"):
+        for bad in ("DEPLOY_TARGET=render\n", "DEPLOY_TARGET=banana\n", "DEPLOY_TARGET=oci\nEXTRA=nope\n", "oci\n"):
             path.write_text(bad, encoding="utf-8")
             try:
                 parse_config(path)

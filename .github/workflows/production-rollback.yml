@@ -27,7 +27,7 @@ env:
   CONFIRM_ROLLBACK: ${{ inputs.confirm }}
   ORCHESTRATOR_SHA: ${{ github.sha }}
   PRODUCTION_URL: https://chess-studio.shadowops.dpdns.org
-  PRODUCTION_API_URL: https://api.chess-studio.shadowops.dpdns.org/api
+  PRODUCTION_API_URL: https://chess-studio-api.shadowops.dpdns.org/api
   PRODUCTION_AI_URL: https://ai.shadowops.dpdns.org
 
 jobs:
@@ -105,12 +105,7 @@ jobs:
           for row in "${runs[@]}"; do
             IFS='|' read -r run_id run_event run_head_sha <<< "$row"
 
-            # Preserve historical rollback for the old automatic workflow_run model.
-            if [[ "$run_event" == 'workflow_run' && "$run_head_sha" == "$DEPLOY_SHA" ]]; then
-              verified_run="$run_id"
-              verified_mode='legacy workflow_run head_sha'
-              break
-            fi
+            # Only an explicitly accredited OCI release is a safe OCI rollback candidate.
 
             record_dir="$RUNNER_TEMP/production-promotion-record-$run_id"
             rm -rf "$record_dir"
@@ -136,6 +131,7 @@ jobs:
               payload.get('schema') == 1
               and str(payload.get('sha') or '').lower() == expected_sha
               and payload.get('promotion_run_id') == expected_run
+              and payload.get('target') == 'oci'
               and payload.get('event') in {'schedule', 'workflow_dispatch', 'push'}
           )
           raise SystemExit(0 if ok else 1)
@@ -155,7 +151,9 @@ jobs:
 
       - name: Validate current rollback machinery
         run: |
-          python3 -S scripts/render_production_deploy.py --self-test
+          python3 -S scripts/oci_production_runtime.py --self-test
+          python3 -S scripts/oci_release_deploy.py --self-test
+          python3 -S scripts/oci_production_tunnel.py --self-test
           python3 -S scripts/cloudflare_production_pages.py --self-test
           python3 -S scripts/production_release_train.py --self-test
 
@@ -273,12 +271,16 @@ jobs:
           [[ "$health_ok" == true ]] || { echo '::error::Workers AI no quedó healthy tras rollback'; exit 1; }
 
   backend:
-    name: Rollback · Render backend
+    name: Rollback · OCI backend
     needs: cloudflare
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
-      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
@@ -287,14 +289,20 @@ jobs:
         with:
           ref: ${{ env.ORCHESTRATOR_SHA }}
 
-      - name: Revalidate production Render safety
-        run: python3 scripts/render_production_deploy.py --check-only
+      - name: Restore OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
+
+      - name: Require existing OCI runtime and DNS ownership
+        run: |
+          python3 scripts/oci_production_runtime.py bootstrap
+          python3 scripts/oci_production_tunnel.py route-check --target oci
+          python3 scripts/oci_production_runtime.py sync-current
 
       - name: Deploy exact known-good backend commit
-        run: python3 scripts/render_production_deploy.py --sha "$DEPLOY_SHA"
+        run: python3 scripts/oci_release_deploy.py deploy --target production --repo-ref "$DEPLOY_SHA"
 
-      - name: Restore production API route to Render
-        run: python3 scripts/oci_production_tunnel.py render --sha "$DEPLOY_SHA"
+      - name: Verify existing OCI route and rollback SHA
+        run: python3 scripts/oci_production_tunnel.py activate --sha "$DEPLOY_SHA"
 
       - name: Verify production backend rollback identity
         shell: bash

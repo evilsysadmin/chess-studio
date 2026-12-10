@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare, activate, or roll back the temporary OCI production API route."""
+"""Prepare or attest the OCI production API route; releases never retarget DNS."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,6 @@ import pvp_public_transport_probe as pvp_transport
 
 PRODUCTION_API_HOSTNAME = "api.chess-studio.shadowops.dpdns.org"
 PRODUCTION_FRONTEND_ORIGIN = "https://chess-studio.shadowops.dpdns.org"
-RENDER_API_CNAME_TARGET = "chess-study-backend.onrender.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -39,39 +38,6 @@ def write_output(name: str, value: str) -> None:
             handle.write(f"{name}={value}\n")
 
 
-def ensure_dns_target(target: str, *, comment: str) -> None:
-    zid = tunnel.zone_id()
-    query = urllib.parse.urlencode({"name": PRODUCTION_API_HOSTNAME, "per_page": "100"})
-    result = tunnel.cf_request("GET", f"/zones/{zid}/dns_records?{query}")
-    rows = [row for row in (result if isinstance(result, list) else []) if isinstance(row, dict)]
-    if len(rows) > 1:
-        raise SystemExit(
-            f"More than one DNS record exists for {PRODUCTION_API_HOSTNAME}; refusing ambiguous cutover"
-        )
-    desired = {
-        "type": "CNAME",
-        "name": PRODUCTION_API_HOSTNAME,
-        "content": target,
-        "proxied": True,
-        "ttl": 1,
-        "comment": comment,
-    }
-    if not rows:
-        tunnel.cf_request("POST", f"/zones/{zid}/dns_records", desired)
-        action = "created"
-    else:
-        row = rows[0]
-        if row.get("type") != "CNAME" or not row.get("id"):
-            raise SystemExit(f"Existing {PRODUCTION_API_HOSTNAME} record is not an editable CNAME")
-        current = str(row.get("content") or "").rstrip(".")
-        if current == target.rstrip(".") and bool(row.get("proxied")):
-            action = "unchanged"
-        else:
-            tunnel.cf_request("PATCH", f"/zones/{zid}/dns_records/{row['id']}", desired)
-            action = "updated"
-    print(f"Cloudflare production DNS {action}: {PRODUCTION_API_HOSTNAME} -> {target}")
-
-
 def current_dns_target(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
     zid = tunnel.zone_id()
     query = urllib.parse.urlencode({"name": hostname, "per_page": "100"})
@@ -91,24 +57,17 @@ def current_dns_target(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
 
 
 def assert_configured_route(target: str) -> str:
-    if target not in {"render", "oci"}:
-        raise SystemExit("production route target must be render or oci")
-    actual = current_dns_target()
-    if target == "render":
-        expected = RENDER_API_CNAME_TARGET
-    else:
-        rows = tunnel.list_tunnels()
-        if len(rows) != 1:
-            raise SystemExit(
-                f"Expected exactly one active OCI tunnel named {tunnel.TUNNEL_NAME}; found {len(rows)}"
-            )
-        expected = tunnel_cname(str(rows[0].get("id") or ""))
-    if actual.rstrip(".") != expected.rstrip("."):
-        raise SystemExit(
-            f"Production API route mismatch: configured={target} actual={actual} expected={expected}"
-        )
-    print(f"Production API route OK: target={target} cname={actual}")
-    return actual
+    if target != "oci":
+        raise SystemExit("OCI is the only supported production target")
+    rows = tunnel.list_tunnels()
+    if len(rows) != 1:
+        raise SystemExit("Expected exactly one active OCI tunnel")
+    expected = tunnel_cname(str(rows[0].get("id") or ""))
+    for host in (PRODUCTION_API_HOSTNAME, tunnel.PRODUCTION_API_ALIAS):
+        if current_dns_target(host) != expected:
+            raise SystemExit("Production API DNS ownership mismatch")
+    print("Production API route OK: target=oci")
+    return expected
 
 
 def attest_public_current(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
@@ -124,13 +83,8 @@ def attest_public_current(hostname: str = PRODUCTION_API_HOSTNAME) -> str:
 
 
 def status(target: str) -> None:
-    expected = assert_configured_route(target)
-    hostname = PRODUCTION_API_HOSTNAME
-    if target == "oci":
-        hostname = tunnel.PRODUCTION_API_ALIAS
-        if current_dns_target(hostname) != expected:
-            raise SystemExit("Production API alias is not on the configured OCI route")
-    build = attest_public_current(hostname)
+    assert_configured_route(target)
+    build = attest_public_current(tunnel.PRODUCTION_API_ALIAS)
     print(f"CHESS_STUDIO_PRODUCTION_TARGET_SMOKE_OK target={target} sha={build}")
 
 
@@ -165,9 +119,9 @@ def wait_public_sha(expected_sha: str, timeout: int = 180) -> None:
     last = ""
     while time.monotonic() < deadline:
         try:
-            ready = read_json(f"https://{PRODUCTION_API_HOSTNAME}/api/ready")
+            ready = read_json(f"https://{tunnel.PRODUCTION_API_ALIAS}/api/ready")
             release = read_json(
-                f"https://{PRODUCTION_API_HOSTNAME}/api/release?sha={expected_sha}"
+                f"https://{tunnel.PRODUCTION_API_ALIAS}/api/release?sha={expected_sha}"
             )
             ok = (
                 ready.get("ok") is True
@@ -176,7 +130,7 @@ def wait_public_sha(expected_sha: str, timeout: int = 180) -> None:
             )
             if ok:
                 print(
-                    f"Production API public attestation OK: host={PRODUCTION_API_HOSTNAME} sha={expected_sha}"
+                    f"Production API public attestation OK: host={tunnel.PRODUCTION_API_ALIAS} sha={expected_sha}"
                 )
                 return
             last = f"ready={ready!r} release={release!r}"
@@ -187,14 +141,10 @@ def wait_public_sha(expected_sha: str, timeout: int = 180) -> None:
 
 
 def activate(expected_sha: str) -> None:
-    cname = prepare()
-    ensure_dns_target(
-        cname,
-        comment="Chess Studio production API · temporary OCI Cloudflare Tunnel",
-    )
+    assert_configured_route("oci")
     wait_public_sha(expected_sha)
     ok, detail = pvp_transport.probe_public_pvp_transport(
-        f"https://{PRODUCTION_API_HOSTNAME}/api",
+        f"https://{tunnel.PRODUCTION_API_ALIAS}/api",
         PRODUCTION_FRONTEND_ORIGIN,
         timeout=12.0,
         require_go=True,
@@ -203,16 +153,6 @@ def activate(expected_sha: str) -> None:
     if not ok:
         raise SystemExit("production PvP public browser transport did not converge after OCI cutover")
     print(f"CHESS_STUDIO_PRODUCTION_ROUTE_OK target=oci sha={validate_sha(expected_sha)}")
-
-
-def activate_render(expected_sha: str) -> None:
-    expected_sha = validate_sha(expected_sha)
-    ensure_dns_target(
-        RENDER_API_CNAME_TARGET,
-        comment="Chess Studio production API · Cloudflare -> Render rollback",
-    )
-    wait_public_sha(expected_sha)
-    print(f"CHESS_STUDIO_PRODUCTION_ROUTE_OK target=render sha={expected_sha}")
 
 
 def self_test() -> None:
@@ -232,34 +172,31 @@ def self_test() -> None:
     assert rules[1]["hostname"] == PRODUCTION_API_HOSTNAME
     assert rules[1]["service"] == "http://127.0.0.1:4100"
     assert rules[-1]["service"] == "http_status:404"
-    assert RENDER_API_CNAME_TARGET.endswith(".onrender.com")
     assert PRODUCTION_FRONTEND_ORIGIN == "https://chess-studio.shadowops.dpdns.org"
     from unittest.mock import patch
-    with patch(__name__ + ".assert_configured_route", return_value="same") as route, \
-         patch(__name__ + ".current_dns_target", return_value="same") as dns, \
+    with patch.object(tunnel, "list_tunnels", return_value=[{"id": sample}]), \
+         patch(__name__ + ".current_dns_target", return_value=tunnel_cname(sample)) as dns, \
          patch(__name__ + ".attest_public_current", return_value="a" * 40) as attest:
         status("oci")
-        dns.assert_called_once_with(tunnel.PRODUCTION_API_ALIAS)
+        assert dns.call_count == 2
         attest.assert_called_once_with(tunnel.PRODUCTION_API_ALIAS)
         dns.return_value = "different"
-        try:
-            status("oci")
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("divergent production alias accepted")
+        for target in ("oci", "render"):
+            try:
+                status(target)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("foreign route or retired provider accepted")
         assert attest.call_count == 1
-        status("render")
-        attest.assert_called_with(PRODUCTION_API_HOSTNAME)
-    assert "status" in ("prepare", "activate", "render", "status")
     print("OCI production tunnel self-test: OK")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", nargs="?", choices=("prepare", "activate", "render", "status"))
+    parser.add_argument("operation", nargs="?", choices=("prepare", "activate", "route-check", "status"))
     parser.add_argument("--sha", default="")
-    parser.add_argument("--target", choices=("render", "oci"), default="")
+    parser.add_argument("--target", choices=("oci",), default="")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -268,16 +205,16 @@ def main() -> int:
         return 0
     if not args.operation:
         parser.error("operation is required unless --self-test is used")
-    if args.operation in {"activate", "render"} and not args.sha:
-        parser.error("--sha is required for activate/render")
-    if args.operation == "status" and not args.target:
-        parser.error("--target is required for status")
+    if args.operation == "activate" and not args.sha:
+        parser.error("--sha is required for activate")
+    if args.operation in {"status", "route-check"} and not args.target:
+        parser.error("--target is required for status/route-check")
     if args.operation == "prepare":
         prepare()
     elif args.operation == "activate":
         activate(args.sha)
-    elif args.operation == "render":
-        activate_render(args.sha)
+    elif args.operation == "route-check":
+        assert_configured_route(args.target)
     else:
         status(args.target)
     return 0
