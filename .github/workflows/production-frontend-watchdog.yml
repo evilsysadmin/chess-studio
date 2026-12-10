@@ -93,22 +93,30 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$PRODUCTION_API_URL/ready" > /dev/null
-          python3 - <<'PY'
-          import os
-          from urllib.request import Request, urlopen
-          origin = os.environ["PRODUCTION_URL"]
-          request = Request(os.environ["PRODUCTION_API_URL"] + "/auth/login", method="OPTIONS", headers={
-              "Origin": origin,
-              "Access-Control-Request-Method": "POST",
-              "Access-Control-Request-Headers": "content-type,x-request-id,x-client-release",
-          })
-          with urlopen(request, timeout=15) as response:
-              assert response.status in (200, 204), f"unexpected preflight status: {response.status}"
-              assert response.headers.get("Access-Control-Allow-Origin") == origin, "canonical login origin not allowed"
-              methods = {v.strip().upper() for v in response.headers.get("Access-Control-Allow-Methods", "").split(",")}
-              headers = {v.strip().lower() for v in response.headers.get("Access-Control-Allow-Headers", "").split(",")}
-              assert "POST" in methods, "login POST not allowed"
-              assert {"content-type", "x-request-id", "x-client-release"} <= headers, "login headers not allowed"
+          headers="$RUNNER_TEMP/production-login-preflight.headers"
+          status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
+            -X OPTIONS "$PRODUCTION_API_URL/auth/login" \
+            -H "Origin: $PRODUCTION_URL" \
+            -H 'Access-Control-Request-Method: POST' \
+            -H 'Access-Control-Request-Headers: content-type,x-request-id,x-client-release' \
+            --dump-header "$headers" --output /dev/null --write-out '%{http_code}')"
+          python3 - "$status" "$headers" <<'PY'
+          import os, pathlib, sys
+          from email.parser import Parser
+          status, path = sys.argv[1:]
+          # curl can emit multiple header blocks (proxy CONNECT / informational).
+          blocks = pathlib.Path(path).read_text(encoding="iso-8859-1").split("\n\n")
+          responses = [b for b in blocks if b.startswith("HTTP/")]
+          assert responses, "no HTTP response headers"
+          headers = Parser().parsestr(responses[-1].partition("\n")[2])
+          for name in ("cf-ray", "cf-mitigated", "server", "x-chess-edge", "x-request-id"):
+              print(f"{name}: {headers.get(name, '-')}")
+          assert status in ("200", "204"), f"unexpected preflight status: {status}"
+          assert headers.get_all("Access-Control-Allow-Origin") == [os.environ["PRODUCTION_URL"]], "canonical login origin not allowed"
+          methods = {v.strip().upper() for line in headers.get_all("Access-Control-Allow-Methods", []) for v in line.split(",")}
+          allowed = {v.strip().lower() for line in headers.get_all("Access-Control-Allow-Headers", []) for v in line.split(",")}
+          assert "POST" in methods, "login POST not allowed"
+          assert {"content-type", "x-request-id", "x-client-release"} <= allowed, "login headers not allowed"
           print("Production API readiness and login preflight passed.")
           PY
 
