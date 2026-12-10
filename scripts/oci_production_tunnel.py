@@ -8,6 +8,7 @@ import os
 import re
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 import oci_cloudflare_tunnel as tunnel
@@ -16,6 +17,12 @@ import pvp_public_transport_probe as pvp_transport
 PRODUCTION_API_HOSTNAME = "api.chess-studio.shadowops.dpdns.org"
 PRODUCTION_FRONTEND_ORIGIN = "https://chess-studio.shadowops.dpdns.org"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+MAX_PUBLIC_JSON = 65536
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def validate_sha(value: str) -> str:
@@ -108,9 +115,17 @@ def read_json(url: str) -> dict:
             "User-Agent": "chess-studio-production-cutover/1",
         },
     )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        payload = json.loads(response.read())
-    return payload if isinstance(payload, dict) else {}
+    opener = urllib.request.build_opener(NoRedirect())
+    with opener.open(request, timeout=10) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected public API response")
+        raw = response.read(MAX_PUBLIC_JSON + 1)
+        if len(raw) > MAX_PUBLIC_JSON:
+            raise ValueError("public API JSON exceeds size limit")
+        payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("public API response must be an object")
+    return payload
 
 
 def wait_public_sha(expected_sha: str, timeout: int = 180) -> None:
@@ -133,14 +148,17 @@ def wait_public_sha(expected_sha: str, timeout: int = 180) -> None:
                     f"Production API public attestation OK: host={tunnel.PRODUCTION_API_ALIAS} sha={expected_sha}"
                 )
                 return
-            last = f"ready={ready!r} release={release!r}"
-        except Exception as exc:
-            last = f"{type(exc).__name__}: {exc}"
-        time.sleep(3)
+            last = "readiness or release SHA mismatch"
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            last = type(exc).__name__
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(3, remaining))
     raise SystemExit(f"Production API public attestation did not converge: {last[:300]}")
 
 
 def activate(expected_sha: str) -> None:
+    expected_sha = validate_sha(expected_sha)
     assert_configured_route("oci")
     wait_public_sha(expected_sha)
     ok, detail = pvp_transport.probe_public_pvp_transport(
@@ -189,6 +207,60 @@ def self_test() -> None:
             else:
                 raise AssertionError("foreign route or retired provider accepted")
         assert attest.call_count == 1
+    # A single strict public poll replaces the duplicate shell poll.
+    from unittest.mock import Mock, call
+    url = f"https://{tunnel.PRODUCTION_API_ALIAS}/api/ready"
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.status = 200
+    response.geturl.return_value = url
+    response.read.return_value = b'{"ok":true,"storage":"mongo"}'
+    opener = Mock()
+    opener.open.return_value = response
+    with patch.object(urllib.request, "build_opener", return_value=opener) as factory:
+        assert read_json(url)["ok"] is True
+        assert isinstance(factory.call_args.args[0], NoRedirect)
+        assert factory.call_args.args[0].redirect_request(None, None, 302, "", {}, url) is None
+        for code, final_url, raw in (
+            (302, url, b'{}'), (201, url, b'{}'),
+            (200, url + "/other", b'{}'), (200, url, b'[]'),
+            (200, url, b' ' * (MAX_PUBLIC_JSON + 1)),
+        ):
+            response.status, response.geturl.return_value, response.read.return_value = code, final_url, raw
+            try:
+                read_json(url)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid public response accepted")
+    sha = "a" * 40
+    release_url = f"https://{tunnel.PRODUCTION_API_ALIAS}/api/release?sha={sha}"
+    ready = {"ok": True, "storage": "mongo"}
+    with patch(__name__ + ".read_json", side_effect=[ready, {"build": "b" * 40}, ready, {"build": sha}]) as read, \
+         patch.object(time, "sleep"):
+        wait_public_sha(sha)
+        assert read.call_args_list == [call(url), call(release_url), call(url), call(release_url)]
+    with patch(__name__ + ".read_json", return_value={"ok": False}), \
+         patch.object(time, "monotonic", side_effect=[0, 0, 181, 181]):
+        try:
+            wait_public_sha(sha)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("unready backend accepted")
+    with patch(__name__ + ".assert_configured_route") as route, \
+         patch(__name__ + ".wait_public_sha") as wait, \
+         patch.object(pvp_transport, "probe_public_pvp_transport", return_value=(False, {})) as probe:
+        try:
+            activate(sha)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("failed PvP transport accepted")
+        route.assert_called_once_with("oci")
+        wait.assert_called_once_with(sha)
+        assert probe.call_args.kwargs["require_go"] is True
     print("OCI production tunnel self-test: OK")
 
 
