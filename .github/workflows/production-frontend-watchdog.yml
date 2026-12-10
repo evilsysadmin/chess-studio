@@ -27,7 +27,7 @@ concurrency:
 
 env:
   PRODUCTION_URL: https://chess-studio.shadowops.dpdns.org
-  PRODUCTION_API_URL: https://api.chess-studio.shadowops.dpdns.org/api
+  PRODUCTION_API_URL: https://chess-studio-api.shadowops.dpdns.org/api
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
@@ -86,6 +86,31 @@ jobs:
           )"
           echo "DEPLOY_SHA=$sha" >> "$GITHUB_ENV"
           echo "Repair authority: production backend currently serves $sha"
+
+      - name: Prove public API readiness and browser login CORS before repair
+        if: steps.probe.outputs.needs_repair == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$PRODUCTION_API_URL/ready" > /dev/null
+          python3 - <<'PY'
+          import os
+          from urllib.request import Request, urlopen
+          origin = os.environ["PRODUCTION_URL"]
+          request = Request(os.environ["PRODUCTION_API_URL"] + "/auth/login", method="OPTIONS", headers={
+              "Origin": origin,
+              "Access-Control-Request-Method": "POST",
+              "Access-Control-Request-Headers": "content-type,x-request-id,x-client-release",
+          })
+          with urlopen(request, timeout=15) as response:
+              assert response.status in (200, 204), f"unexpected preflight status: {response.status}"
+              assert response.headers.get("Access-Control-Allow-Origin") == origin, "canonical login origin not allowed"
+              methods = {v.strip().upper() for v in response.headers.get("Access-Control-Allow-Methods", "").split(",")}
+              headers = {v.strip().lower() for v in response.headers.get("Access-Control-Allow-Headers", "").split(",")}
+              assert "POST" in methods, "login POST not allowed"
+              assert {"content-type", "x-request-id", "x-client-release"} <= headers, "login headers not allowed"
+          print("Production API readiness and login preflight passed.")
+          PY
 
       - name: Checkout exact production frontend source
         if: steps.probe.outputs.needs_repair == 'true'
