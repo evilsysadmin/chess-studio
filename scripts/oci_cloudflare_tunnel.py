@@ -25,6 +25,7 @@ CF_API = "https://api.cloudflare.com/client/v4"
 ZONE_NAME = "shadowops.dpdns.org"
 API_HOSTNAME = "api-staging.chess-studio.shadowops.dpdns.org"
 PRODUCTION_API_HOSTNAME = "api.chess-studio.shadowops.dpdns.org"
+PRODUCTION_API_ALIAS = "chess-studio-api.shadowops.dpdns.org"
 SSH_HOSTNAME = "ssh-chess-studio-staging.shadowops.dpdns.org"
 TUNNEL_NAME = "chess-studio-staging"
 OCI_COMPARTMENT_NAME = "chess-studio-staging"
@@ -140,6 +141,11 @@ def desired_ingress() -> dict[str, object]:
                 {
                     "hostname": SSH_HOSTNAME,
                     "service": "ssh://127.0.0.1:22",
+                    "originRequest": {},
+                },
+                {
+                    "hostname": PRODUCTION_API_ALIAS,
+                    "service": "http://127.0.0.1:4100",
                     "originRequest": {},
                 },
                 {"service": "http_status:404"},
@@ -453,6 +459,9 @@ def self_test() -> None:
     assert rules[1]["service"] == "http://127.0.0.1:4100"
     assert rules[2]["hostname"] == SSH_HOSTNAME
     assert rules[2]["service"] == "ssh://127.0.0.1:22"
+    assert_ssh_hostname_tls_shape(PRODUCTION_API_ALIAS)
+    assert rules[3]["hostname"] == PRODUCTION_API_ALIAS
+    assert rules[3]["service"] == rules[1]["service"]
     assert rules[-1]["service"] == "http_status:404"
     command = host_command("namespace", RUNTIME_BUCKET, TOKEN_OBJECT)
     assert "--token-file" in command
