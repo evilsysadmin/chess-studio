@@ -360,7 +360,10 @@ test('Puzzles · revelar mientras el rival prepara su respuesta no deja movimien
   await page.keyboard.press('Enter');
   await expect(board).toHaveAttribute('data-board3d-selected', 'd1');
   await navigateWarRoomKeyboard(canvas, board, 'h5');
-  await page.clock.pauseAt(new Date());
+  // Target the page's own simulated clock, with headroom for the round trip.
+  // Pause before the final Enter: the rival's 550 ms timer is not armed yet.
+  const pauseTime = await page.evaluate(() => Date.now() + 10_000);
+  await page.clock.pauseAt(pauseTime);
   await page.keyboard.press('Enter');
   await expect(focused.getByText('El rival responde…', { exact: true })).toBeVisible();
   await focused.getByRole('button', { name: 'Ver solución', exact: true }).dispatchEvent('click');
