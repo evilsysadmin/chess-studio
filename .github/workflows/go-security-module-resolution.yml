@@ -1,0 +1,35 @@
+name: Temporary Go security module resolution
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/go-security-module-resolution.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'security/go-1275-network-fixes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: backend-go
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Resolve patched dependency and print only module manifest diff
+        run: |
+          set -euo pipefail
+          go get golang.org/x/net@v0.64.0
+          go mod tidy
+          go mod verify
+          git diff -- go.mod go.sum

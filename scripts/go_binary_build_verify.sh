@@ -11,7 +11,7 @@ go_at_least_patched() {
   major="${BASH_REMATCH[1]}"
   minor="${BASH_REMATCH[2]}"
   patch="${BASH_REMATCH[3]}"
-  (( major > 1 || (major == 1 && (minor > 27 || (minor == 27 && patch >= 4))) ))
+  (( major > 1 || (major == 1 && (minor > 27 || (minor == 27 && patch >= 5))) ))
 }
 
 # GO-2026-5932: no x/crypto release can fix the abandoned OpenPGP packages.
@@ -20,10 +20,10 @@ contains_unsafe_openpgp() {
 }
 
 if [[ "${1:-}" == '--self-test' ]]; then
-  for good in go1.27.4 go1.27.5 go1.27.10 go1.28.0; do
+  for good in go1.27.5 go1.27.10 go1.28.0; do
     go_at_least_patched "$good" || { echo "Rejected patched Go: $good" >&2; exit 1; }
   done
-  for bad in go1.27.3 go1.26.10 go1.26.999 go1.27.4rc1 go1.27.04 go1.027.4; do
+  for bad in go1.27.4 go1.27.3 go1.26.10 go1.26.999 go1.27.4rc1 go1.27.04 go1.027.4; do
     if go_at_least_patched "$bad"; then
       echo "Accepted unsafe or malformed Go: $bad" >&2
       exit 1
