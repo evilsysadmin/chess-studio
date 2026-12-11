@@ -328,10 +328,10 @@ if (checkCiWiring) {
   if (goCiPins.length !== 1 || /go-version-file:/.test(backendGoBlock)) fail('CI Go debe fijar una única versión patch explícita');
   if (goCiPins[0][1] !== goBuilder[1]) fail('Go CI y Docker builder deben compartir versión patch exacta');
   const goVersion = goBuilder[1].split('.').map(Number);
-  const goSecurityFloor = [1, 27, 3];
+  const goSecurityFloor = [1, 27, 5];
   const belowFloor = goVersion.findIndex((part, i) => part !== goSecurityFloor[i]);
   if (belowFloor >= 0 && goVersion[belowFloor] < goSecurityFloor[belowFloor]) {
-    fail('Go builder por debajo del mínimo de seguridad 1.27.3');
+    fail('Go builder por debajo del mínimo de seguridad 1.27.5');
   }
   if (goBuilder[1].split('.').length !== 3) fail('Go builder debe fijar major.minor.patch');
 
@@ -400,9 +400,9 @@ if (checkCiWiring) {
     'set -euo pipefail',
     'export GOTOOLCHAIN=local',
     'go_at_least_patched "$selected_go"',
-    'patch >= 4',
-    'go1.27.4 go1.27.5 go1.27.10 go1.28.0',
-    'go1.27.3 go1.26.10 go1.26.999',
+    'patch >= 5',
+    'go1.27.5 go1.27.10 go1.28.0',
+    'go1.27.4 go1.27.3 go1.26.10 go1.26.999',
     'GOOS=linux GOARCH=arm64 go build -trimpath -o /tmp/pvp-edge ./cmd/pvp-edge',
     'go version /tmp/pvp-edge',
     '[[ "$actual" == "/tmp/pvp-edge: $selected_go" ]]',

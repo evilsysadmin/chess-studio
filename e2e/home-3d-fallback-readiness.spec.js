@@ -103,7 +103,15 @@ test('Home Blender no muestra el fallback mientras espera su primer frame', asyn
   await expect(loadingCover).toBeVisible();
   await expect(loadingCover).toContainText('LOADING');
   await expect(canvas).toHaveCount(1);
-  await expect.poll(() => art.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+  // Avoid locator.evaluate's separate action timeout while SwiftShader is
+  // drawing and the compositor RAFs are held. Probe the actual image in the
+  // page, with the same bounded readiness budget as the WebGL first draw.
+  await expect.poll(() => page.evaluate(() => {
+    const images = document.querySelectorAll('.illustrated-home__art');
+    const image = images[0];
+    return images.length === 1 && image instanceof HTMLImageElement
+      && image.complete && image.naturalWidth > 0;
+  }), { timeout: 75_000 }).toBe(true);
   // The first WebGL draw happens synchronously after GLB decode, independently
   // of RAF. The gate holds the two compositor RAFs, not that draw: a fast GLB
   // can already be ready here. Require that fast-draw case explicitly: until
