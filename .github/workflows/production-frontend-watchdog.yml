@@ -1,15 +1,6 @@
 name: Production · frontend watchdog
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/production-frontend-watchdog.yml
-      - scripts/production_frontend_health.py
-      - scripts/cloudflare_production_pages.py
-      - frontend/public/_headers
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       force_repair:
@@ -28,14 +19,28 @@ concurrency:
 env:
   PRODUCTION_URL: https://chess-studio.shadowops.dpdns.org
   PRODUCTION_API_URL: https://chess-studio-api.shadowops.dpdns.org/api
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
 jobs:
+  health:
+    name: Public frontend health (manual read-only)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.force_repair == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -S scripts/production_frontend_health.py --self-test
+      - run: python3 -S scripts/production_frontend_health.py --base-url "$PRODUCTION_URL" --attempts 2 --poll-seconds 3
+
   watchdog:
-    name: Public frontend health + bounded self-heal
+    name: Explicit production frontend repair
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/chess-studio' && github.ref == 'refs/heads/main' && inputs.force_repair == true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout watchdog orchestrator
         uses: actions/checkout@v7
@@ -43,29 +48,7 @@ jobs:
       - name: Validate watchdog probe
         run: python3 -S scripts/production_frontend_health.py --self-test
 
-      - name: Probe public production frontend
-        id: probe
-        shell: bash
-        env:
-          FORCE_REPAIR: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.force_repair) }}
-        run: |
-          set -euo pipefail
-          if [[ "$FORCE_REPAIR" == true ]]; then
-            echo 'needs_repair=true' >> "$GITHUB_OUTPUT"
-            echo '::warning title=Forced production frontend repair::P0 rollout/manual request forces exact-SHA redeploy + cache purge.'
-            exit 0
-          fi
-
-          if python3 scripts/production_frontend_health.py             --base-url "$PRODUCTION_URL"             --attempts 2             --poll-seconds 3; then
-            echo 'needs_repair=false' >> "$GITHUB_OUTPUT"
-            echo 'Production frontend healthy; no mutation.'
-          else
-            echo 'needs_repair=true' >> "$GITHUB_OUTPUT"
-            echo '::error title=Production frontend unhealthy::Activating bounded exact-SHA Pages self-heal.'
-          fi
-
       - name: Resolve authoritative production SHA
-        if: steps.probe.outputs.needs_repair == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +71,6 @@ jobs:
           echo "Repair authority: production backend currently serves $sha"
 
       - name: Prove public API readiness and browser login CORS before repair
-        if: steps.probe.outputs.needs_repair == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -121,14 +103,12 @@ jobs:
           PY
 
       - name: Checkout exact production frontend source
-        if: steps.probe.outputs.needs_repair == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ env.DEPLOY_SHA }}
           path: repair-source
 
       - name: Apply current Pages SPA delivery guard
-        if: steps.probe.outputs.needs_repair == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -138,7 +118,6 @@ jobs:
           echo 'Delivery overlay applied: SPA fallback enabled; HTML-as-asset blocked.'
 
       - name: Setup Node.js
-        if: steps.probe.outputs.needs_repair == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -146,7 +125,6 @@ jobs:
           cache-dependency-path: repair-source/frontend/package-lock.json
 
       - name: Restore exact frontend dependencies
-        if: steps.probe.outputs.needs_repair == 'true'
         uses: ./.github/actions/cache-node-modules
         with:
           working-directory: repair-source/frontend
@@ -154,14 +132,12 @@ jobs:
           node-version: '22'
 
       - name: Restore pinned Wrangler toolchain
-        if: steps.probe.outputs.needs_repair == 'true'
         uses: ./.github/actions/setup-wrangler
         with:
           version: '4.127.1'
           node-version: '22'
 
       - name: Build exact production SHA
-        if: steps.probe.outputs.needs_repair == 'true'
         working-directory: repair-source/frontend
         env:
           VITE_API_URL: ${{ env.PRODUCTION_API_URL }}
@@ -175,7 +151,6 @@ jobs:
         run: npm run build
 
       - name: Verify rebuilt artifact identity
-        if: steps.probe.outputs.needs_repair == 'true'
         shell: bash
         run: |
           python3 - "$DEPLOY_SHA" <<'PY'
@@ -187,11 +162,9 @@ jobs:
           PY
 
       - name: Prepare production Pages project
-        if: steps.probe.outputs.needs_repair == 'true'
         run: python3 scripts/cloudflare_production_pages.py prepare
 
       - name: Redeploy exact production frontend
-        if: steps.probe.outputs.needs_repair == 'true'
         working-directory: repair-source/frontend
         shell: bash
         run: |
@@ -199,11 +172,9 @@ jobs:
           "$WRANGLER_BIN" pages deploy dist             --project-name chess-studio-production             --branch main             --commit-hash "$DEPLOY_SHA"             --commit-dirty=false
 
       - name: Reconcile domain + purge mutable production HTML
-        if: steps.probe.outputs.needs_repair == 'true'
         run: python3 scripts/cloudflare_production_pages.py activate
 
       - name: Prove public frontend recovered exact SHA
-        if: steps.probe.outputs.needs_repair == 'true'
         run: >-
           python3 scripts/production_frontend_health.py
           --base-url "$PRODUCTION_URL"
@@ -211,16 +182,11 @@ jobs:
           --attempts 30
           --poll-seconds 2
 
-      - name: Watchdog summary
+      - name: Repair summary
         shell: bash
         run: |
           {
-            echo '### Production frontend watchdog'
-            echo "- Repair requested: ${{ steps.probe.outputs.needs_repair }}"
-            if [[ "${{ steps.probe.outputs.needs_repair }}" == true ]]; then
-              echo "- Exact SHA: $DEPLOY_SHA"
-              echo '- Action: rebuild exact SHA -> Pages deploy -> custom-domain reconcile -> HTML purge -> public proof'
-            else
-              echo '- Action: none'
-            fi
+            echo '### Explicit production frontend repair'
+            echo "- Exact SHA: $DEPLOY_SHA"
+            echo '- Action: rebuild exact SHA -> Pages deploy -> custom-domain reconcile -> HTML purge -> public proof'
           } >> "$GITHUB_STEP_SUMMARY"
