@@ -75,7 +75,12 @@ with patch("synthetic_health_check.urlopen", side_effect=URLError("secret-token"
 synthetic_workflow = Path(".github/workflows/synthetic-health.yml").read_text(encoding="utf-8")
 frontend_job, backend_job = synthetic_workflow.split("\n  probe:\n", 1)
 assert "sparse-checkout-cone-mode: false" in frontend_job
-assert "sparse-checkout:" not in backend_job
+assert "sparse-checkout-cone-mode: false" in backend_job
+assert "            /scripts/\n" in backend_job
+assert "            /.github/actions/setup-oci-sdk/\n" in backend_job
+assert "persist-credentials: false" in backend_job
+assert "uses: ./.github/actions/setup-oci-sdk" in backend_job
+assert "scripts/oci_production_runtime.py export-synthetic-invite" in backend_job
 for source in ("scripts/production_frontend_health.py", "scripts/frontend_asset_convergence.py"):
     assert "            /" + source + "\n" in frontend_job
     assert "      - " + source + "\n" in frontend_job
@@ -88,5 +93,16 @@ with TemporaryDirectory() as tmp:
         (Path(tmp) / Path(source).name).write_bytes(Path(source).read_bytes())
     subprocess.run([sys.executable, "-S", str(Path(tmp) / "production_frontend_health.py"), "--self-test"],
                    cwd=tmp, check=True, timeout=30)
+
+# Check the Vault fallback module and public transport without network or OCI secrets.
+# All of these files are covered by the backend checkout's scripts directory.
+with TemporaryDirectory() as tmp:
+    for source in ("oci_production_runtime.py", "oci_run_command.py",
+                   "oci_vault_runtime.py", "oci_runtime_config.py",
+                   "pvp_public_transport_probe.py", "synthetic_health_check.py"):
+        (Path(tmp) / source).write_bytes((Path("scripts") / source).read_bytes())
+    for source in ("oci_production_runtime.py", "pvp_public_transport_probe.py"):
+        subprocess.run([sys.executable, "-S", str(Path(tmp) / source), "--self-test"],
+                       cwd=tmp, check=True, timeout=30)
 
 print("synthetic-health-contract OK")

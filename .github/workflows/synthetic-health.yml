@@ -64,6 +64,14 @@ jobs:
       CHESS_SYNTHETIC_AUTH_SLO_MS: ${{ vars.CHESS_SYNTHETIC_AUTH_SLO_MS || '10000' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Preserve OCI Vault fallback and its transitive Python helpers.
+          # Neither authenticated gameplay nor the SDK action needs game assets.
+          sparse-checkout: |
+            /scripts/
+            /.github/actions/setup-oci-sdk/
+          sparse-checkout-cone-mode: false
       - name: Assert runner Python
         run: python3 -c "import sys; assert sys.version_info >= (3, 10), sys.version"
       - name: Restore OCI SDK for ephemeral production identity
