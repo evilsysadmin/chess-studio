@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/synthetic-health.yml
       - scripts/pvp_public_transport_probe.py
+      - scripts/production_frontend_health.py
   workflow_run:
     workflows: [Production · frontend watchdog]
     types: [completed]
@@ -22,10 +23,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  frontend:
+    name: Public frontend root, deep link, assets and release
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -S scripts/production_frontend_health.py --self-test
+      - run: python3 -S scripts/production_frontend_health.py --base-url https://chess-studio.shadowops.dpdns.org --attempts 2 --poll-seconds 3
+
   probe:
-    # Repair pushes and manual repairs get immediate authenticated proof.
-    # Scheduled watchdog no-ops must not create extra synthetic traffic.
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    # Independent authenticated gameplay; a frontend failure cannot skip it.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')
     name: Liveness + readiness + authenticated gameplay
     runs-on: ubuntu-24.04
     timeout-minutes: 5

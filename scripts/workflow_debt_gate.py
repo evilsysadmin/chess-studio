@@ -64,7 +64,7 @@ INVENTORY = {
     'pvp-python-fallback.yml': 'pvp-runtime',
     'production-promote.yml': 'delivery-production',
     'production-release-schedule-watch.yml': 'delivery-production-observability',
-    'production-frontend-watchdog.yml': 'delivery-production-health',
+    'production-frontend-watchdog.yml': 'delivery-production-manual-repair',
     'production-mongo-backup.yml': 'delivery-production-data-safety',
     'production-rollback.yml': 'delivery-rollback',
     'production-target-smoke.yml': 'delivery-observability',
@@ -136,6 +136,41 @@ def production_endpoint_errors(root: Path) -> list[str]:
             build = [line for line in lines if line.startswith('VITE_API_URL:')]
             if build != ['VITE_API_URL: ${{ env.PRODUCTION_API_URL }}']:
                 errors.append(f'{name}: frontend build must use the canonical production API')
+    return errors
+
+
+def production_repair_boundary_errors(root: Path) -> list[str]:
+    directory = root / '.github' / 'workflows'
+    repair = (directory / 'production-frontend-watchdog.yml').read_text(encoding='utf-8')
+    synthetic = (directory / 'synthetic-health.yml').read_text(encoding='utf-8')
+    errors = []
+    triggers = repair.split('on:\n', 1)[-1].split('\npermissions:', 1)[0]
+    if any(line.startswith('  ') and not line.startswith('    ') and
+           line.strip() != 'workflow_dispatch:' for line in triggers.splitlines()):
+        errors.append('production frontend repair must be workflow_dispatch only')
+    if '  workflow_dispatch:' not in triggers:
+        errors.append('production frontend manual repair is missing')
+    prefix, _, privileged = repair.partition('\n  watchdog:\n')
+    required = ("github.event_name == 'workflow_dispatch'",
+                "github.repository == 'evilsysadmin/chess-studio'",
+                "github.ref == 'refs/heads/main'", "inputs.force_repair == true")
+    if not privileged or not all(item in privileged.split('\n    runs-on:', 1)[0] for item in required):
+        errors.append('production repair must require explicit protected-main consent')
+    if 'secrets.' in prefix or 'pages deploy' in prefix or 'cloudflare_production_pages.py' in prefix:
+        errors.append('manual health must not have Cloudflare mutation capability')
+    if 'group: chess-studio-production-promote' not in repair:
+        errors.append('production repair must serialize with promotion')
+    _, _, frontend = synthetic.partition('\n  frontend:\n')
+    frontend = frontend.split('\n  probe:\n', 1)[0]
+    if (not frontend or 'production_frontend_health.py --self-test' not in frontend
+            or '--base-url https://chess-studio.shadowops.dpdns.org --attempts 2 --poll-seconds 3' not in frontend
+            or 'secrets.' in frontend or 'needs:' in frontend):
+        errors.append('independent secret-free frontend probe is required')
+    if ('workflow_run:' not in synthetic or 'Production · frontend watchdog' not in synthetic
+            or "github.event.workflow_run.event == 'workflow_dispatch'" not in synthetic
+            or 'pages deploy' in synthetic or 'cloudflare_production_pages.py' in synthetic
+            or 'cron:' not in synthetic):
+        errors.append('synthetic must keep periodic and post-repair observation without deploys')
     return errors
 
 
@@ -303,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     errors.extend(budget_errors(rows))
     errors.extend(production_endpoint_errors(root))
+    errors.extend(production_repair_boundary_errors(root))
 
     for error in errors:
         print(f'::error::{error}', file=sys.stderr)
