@@ -8,6 +8,7 @@ on:
       - .github/workflows/synthetic-health.yml
       - scripts/pvp_public_transport_probe.py
       - scripts/production_frontend_health.py
+      - scripts/frontend_asset_convergence.py
   workflow_run:
     workflows: [Production · frontend watchdog]
     types: [completed]
@@ -32,6 +33,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # This 15-minute probe is stdlib-only; do not download game assets.
+          sparse-checkout: |
+            /scripts/production_frontend_health.py
+            /scripts/frontend_asset_convergence.py
+          sparse-checkout-cone-mode: false
       - run: python3 -S scripts/production_frontend_health.py --self-test
       - run: python3 -S scripts/production_frontend_health.py --base-url https://chess-studio.shadowops.dpdns.org --attempts 2 --poll-seconds 3
 

@@ -71,4 +71,22 @@ with patch("synthetic_health_check.urlopen", side_effect=URLError("secret-token"
     else:
         raise AssertionError("transport failure must fail closed")
 
+# The public frontend probe checks out only its actual two Python sources.
+synthetic_workflow = Path(".github/workflows/synthetic-health.yml").read_text(encoding="utf-8")
+frontend_job, backend_job = synthetic_workflow.split("\n  probe:\n", 1)
+assert "sparse-checkout-cone-mode: false" in frontend_job
+assert "sparse-checkout:" not in backend_job
+for source in ("scripts/production_frontend_health.py", "scripts/frontend_asset_convergence.py"):
+    assert "            /" + source + "\n" in frontend_job
+    assert "      - " + source + "\n" in frontend_job
+# Prove the self-test works with precisely the checkout's available files.
+from tempfile import TemporaryDirectory
+import subprocess
+import sys
+with TemporaryDirectory() as tmp:
+    for source in ("scripts/production_frontend_health.py", "scripts/frontend_asset_convergence.py"):
+        (Path(tmp) / Path(source).name).write_bytes(Path(source).read_bytes())
+    subprocess.run([sys.executable, "-S", str(Path(tmp) / "production_frontend_health.py"), "--self-test"],
+                   cwd=tmp, check=True, timeout=30)
+
 print("synthetic-health-contract OK")
