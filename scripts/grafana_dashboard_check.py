@@ -444,6 +444,26 @@ def main() -> int:
     ):
         if token not in live_workflow:
             fail(f"workflow live Grafana incompleto: {token}")
+    live_job = live_workflow.split("\n  verify:\n", 1)[1]
+    guard = live_job.split("\n    runs-on:", 1)[0]
+    for token in (
+        "github.repository == 'evilsysadmin/chess-studio'",
+        "github.ref == 'refs/heads/main'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "github.event.workflow_run.head_branch == 'main'",
+        "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+    ):
+        if token not in guard:
+            fail(f"workflow live Grafana: origen privilegiado no protegido: {token}")
+    for token in ("persist-credentials: false",
+                  "sparse-checkout: /scripts/grafana_live_check.py",
+                  "sparse-checkout-cone-mode: false"):
+        if live_workflow.count(token) != 2:
+            fail(f"workflow live Grafana: checkout mínimo incompleto: {token}")
+    if "github.event.workflow_run.event == 'pull_request'" in guard:
+        fail("workflow live Grafana: no ejecutar código de PR con credenciales")
+
     if 'workflows: ["Deploy to staging"' in live_workflow or '"Deploy to staging", "Observability · Grafana dashboards"' in live_workflow:
         fail("workflow live Grafana no debe colgar de cada Deploy to staging")
 
