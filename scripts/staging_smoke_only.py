@@ -201,7 +201,9 @@ def self_test() -> None:
     assert "needs.worker.result == 'skipped'" in workflow
     assert "smoke_matrix: ${{ steps.admission.outputs.smoke_matrix }}" in workflow
     assert "matrix: ${{ fromJSON(needs.prepare.outputs.smoke_matrix) }}" in workflow
-    assert "staging-live.spec.js" in workflow and "staging-war-room-restore.spec.js" in workflow
+    # The specs are emitted by the actual prepare matrix, not YAML comments.
+    assert "STAGING_SMOKE_SPEC: ${{ matrix.spec }}" in workflow
+    assert 'playwright test "$STAGING_SMOKE_SPEC" --config=playwright.staging.config.js' in workflow
     assert "Staging generation complete" in proof.REQUIRED_JOBS
     assert "Browser smoke · War Room live" in proof.REQUIRED_JOBS
     assert "Browser smoke · authoritative F5 restore" in proof.REQUIRED_JOBS
