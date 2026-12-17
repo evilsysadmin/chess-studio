@@ -554,6 +554,17 @@ def main() -> int:
         ("--kind ai", "staging AI Worker exact identity path"),
     ):
         require(staging_ai, needle, label, errors)
+    accreditation_guard = staging_ai.split("\n  accredit:\n", 1)[1].split("\n    runs-on:", 1)[0]
+    for needle in (
+        "github.repository == 'evilsysadmin/chess-studio'",
+        "github.ref == 'refs/heads/main'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "github.event.workflow_run.head_branch == 'main'",
+        "github.event_name == 'workflow_dispatch'",
+    ):
+        require(accreditation_guard, needle, "staging accreditation trusted source", errors)
+    require(staging_ai, '"$UPSTREAM_EVENT" != \'workflow_run\'', "staging rejects manual upstream accreditation", errors)
     proof_selftest = subprocess.run(
         [sys.executable, "-S", str(STAGING_DEPLOY_PROOF), "--self-test"],
         capture_output=True, text=True, check=False,
