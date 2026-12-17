@@ -147,6 +147,17 @@ def main() -> int:
         forbid(preview, needle, "preview/restore contiene trigger o mutación prohibida", errors)
 
     # Canonical staging admits one immutable main generation before any mutation.
+    prepare_guard = staging_deploy.split("\n  prepare:\n", 1)[1].split("\n    runs-on:", 1)[0]
+    for needle in (
+        "github.repository == 'evilsysadmin/chess-studio'",
+        "github.ref == 'refs/heads/main'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "github.event.workflow_run.head_branch == 'main'",
+        "github.event_name == 'workflow_dispatch'",
+    ):
+        require(prepare_guard, needle, "canonical staging trusted source", errors)
     for needle, label in (
         (STAGING_WRITE_MUTEX, "canonical staging non-preemptive write mutex"),
         ("running generation finishes while newer pending", "canonical anti-starvation mutex rationale"),
