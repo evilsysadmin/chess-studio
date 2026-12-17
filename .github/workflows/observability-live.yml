@@ -34,11 +34,25 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: /scripts/grafana_live_check.py
+          sparse-checkout-cone-mode: false
       - run: python3 -S scripts/grafana_live_check.py --self-test
 
   verify:
     name: OCI host + backend signals reach Grafana
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    # workflow_run can receive successful unprivileged PR checks too.
+    # Never execute PR source with the live Grafana credentials.
+    if: >-
+      github.repository == 'evilsysadmin/chess-studio' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -57,6 +71,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/grafana_live_check.py
+          sparse-checkout-cone-mode: false
       - name: Static self-test
         run: python3 -S scripts/grafana_live_check.py --self-test
       - name: Warm production + staging telemetry
