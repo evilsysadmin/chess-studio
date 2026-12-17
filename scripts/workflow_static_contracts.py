@@ -153,6 +153,17 @@ def validate_main_backend_image_non_runtime_gate(root: Path = ROOT) -> None:
         raise SystemExit("main-backend-image perdió el gate de coste/backend: " + ", ".join(missing))
     classify = workflow.split("\n  classify:\n", 1)[1].split("\n  publish:\n", 1)[0]
     publish = workflow.split("\n  publish:\n", 1)[1]
+    source_guard = classify.split("\n    runs-on:", 1)[0]
+    for token in (
+        "github.repository == 'evilsysadmin/chess-studio'",
+        "github.ref == 'refs/heads/main'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "github.event.workflow_run.head_branch == 'main'",
+    ):
+        if token not in source_guard:
+            raise SystemExit("main-backend-image: origen de admisión no protegido: " + token)
     if "packages: write" in classify:
         raise SystemExit("el clasificador barato de backend no debe tener permiso packages:write")
     if "runs-on: ubuntu-24.04-arm" in publish:
