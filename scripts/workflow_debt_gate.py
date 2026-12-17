@@ -171,6 +171,28 @@ def production_repair_boundary_errors(root: Path) -> list[str]:
             or 'pages deploy' in synthetic or 'cloudflare_production_pages.py' in synthetic
             or 'cron:' not in synthetic):
         errors.append('synthetic must keep periodic and post-repair observation without deploys')
+    target = (directory / 'production-target-smoke.yml').read_text(encoding='utf-8')
+    _, _, pr = target.partition('\n  pr-contract:\n')
+    pr = pr.split('\n  smoke:\n', 1)[0]
+    if (not pr or "if: github.event_name == 'pull_request'" not in pr
+            or 'secrets.' in pr or 'export-synthetic-invite' in pr
+            or 'oci_production_tunnel.py status' in pr
+            or 'oci_production_tunnel.py --self-test' not in pr
+            or 'pvp_public_transport_probe.py --self-test' not in pr):
+        errors.append('production target PR contracts must be unprivileged')
+    for job in ('smoke', 'browser-login'):
+        _, _, section = target.partition(f'\n  {job}:\n')
+        guard = section.split('\n    runs-on:', 1)[0]
+        if not all(token in guard for token in (
+            "github.repository == 'evilsysadmin/chess-studio'",
+            "github.ref == 'refs/heads/main'",
+            "github.event.workflow_run.conclusion == 'success'",
+            "github.event.workflow_run.head_repository.full_name == github.repository",
+            "github.event.workflow_run.head_branch == 'main'",
+            "github.event.workflow_run.event == 'schedule'",
+            "github.event.workflow_run.event == 'workflow_dispatch'",
+        )) or "github.event_name != 'pull_request'" in guard:
+            errors.append(f'production target {job} must require trusted main events')
     return errors
 
 
