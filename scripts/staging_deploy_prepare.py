@@ -171,6 +171,12 @@ def self_test() -> None:
     assert [entry["key"] for entry in json.loads(browser_smoke_matrix(("restore",)))["include"]] == ["restore"]
     assert [entry["key"] for entry in json.loads(browser_smoke_matrix(("live",)))["include"]] == ["live"]
     assert [entry["key"] for entry in json.loads(browser_smoke_matrix(smoke_only.SMOKE_KEYS))["include"]] == ["live", "restore"]
+    assert json.loads(browser_smoke_matrix(smoke_only.SMOKE_KEYS))["include"] == [
+        {"key": "live", "label": "War Room live", "spec": "staging-live.spec.js"},
+        {"key": "restore", "label": "authoritative F5 restore", "spec": "staging-war-room-restore.spec.js"},
+    ]
+    assert json.loads(browser_smoke_matrix(("live",)))["include"][0]["spec"] == "staging-live.spec.js"
+    assert json.loads(browser_smoke_matrix(("restore",)))["include"][0]["spec"] == "staging-war-room-restore.spec.js"
     for bad in ((), ("live", "live"), ("unknown",)):
         try:
             browser_smoke_matrix(bad)
