@@ -35,10 +35,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  pr-contract:
+    name: Production target smoke · unprivileged PR contracts
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate target and probe helpers without production credentials
+        run: |
+          python3 -S scripts/production_deploy_target.py --self-test
+          python3 -S scripts/production_deploy_target.py resolve --config .github/production-deploy.env
+          python3 -S scripts/oci_production_tunnel.py --self-test
+          python3 -S scripts/oci_production_runtime.py --self-test
+          python3 -S scripts/pvp_public_transport_probe.py --self-test
+          python3 -m py_compile scripts/synthetic_health_check.py
+          node --check e2e/production-login-smoke.mjs
+      - name: Prove public PvP browser transport without credentials
+        run: >-
+          python3 scripts/pvp_public_transport_probe.py
+          --base-url https://chess-studio-api.shadowops.dpdns.org/api
+          --origin https://chess-studio.shadowops.dpdns.org
+          --timeout 12
+
   smoke:
     name: Public route + authenticated gameplay
     # Never probe as post-release proof after a failed/cancelled train.
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Deploy to production')
+    if: >-
+      github.repository == 'evilsysadmin/chess-studio' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.name == 'Deploy to production' &&
+        (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -60,6 +94,8 @@ jobs:
       CHESS_SYNTHETIC_AUTH_SLO_MS: ${{ vars.CHESS_SYNTHETIC_AUTH_SLO_MS || '10000' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Resolve configured production target
         id: target
@@ -109,13 +145,25 @@ jobs:
   browser-login:
     name: Browser · public production login
     # Never create accounts from pull requests or periodic watchdog no-ops.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.name == 'Deploy to production' || github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    if: >-
+      github.repository == 'evilsysadmin/chess-studio' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        ((github.event.workflow_run.name == 'Deploy to production' &&
+          (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) ||
+         (github.event.workflow_run.name == 'Production · frontend watchdog' &&
+          github.event.workflow_run.event == 'workflow_dispatch'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
