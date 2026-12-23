@@ -54,7 +54,15 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 	defer cancel()
 	users := db.Collection("users")
 	store := New(db, 3*time.Second)
-	if err := store.CheckIdentityNamespace(ctx); err != nil {
+	// Public entry points are fenced to the exact staging DB even if a
+	// staging verifier is accidentally passed to another store.
+	if err := store.CheckIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceUnavailable) {
+		t.Fatal("foreign database passed public preflight", err)
+	}
+	if got, err := store.EnsureIdentityUser(ctx, new(identityauth.Verifier), "unverified", time.Now()); got != "" || !errors.Is(err, ErrIdentityNamespaceUnavailable) {
+		t.Fatal("foreign database reached public identity entry", err)
+	}
+	if err := store.checkIdentityNamespace(ctx); err != nil {
 		t.Fatal("empty namespace rejected", err)
 	}
 	const subject = "11111111-1111-4111-8111-111111111111"
@@ -67,7 +75,7 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CheckIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
+	if err := store.checkIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
 		t.Fatal("reserved legacy key accepted", err)
 	}
 	if got, err := store.ensureIdentityProfile(ctx, subject, time.Now()); got != "" || !errors.Is(err, ErrIdentityNamespaceConflict) {
@@ -104,7 +112,7 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 	if _, err := users.DeleteOne(ctx, bson.M{"_id": key}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CheckIdentityNamespace(ctx); err != nil {
+	if err := store.checkIdentityNamespace(ctx); err != nil {
 		t.Fatal("valid native profile rejected", err)
 	}
 	for _, bad := range []bson.M{
@@ -115,7 +123,7 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 		if _, err := users.InsertOne(ctx, bad); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CheckIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
+		if err := store.checkIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
 			t.Fatal("namespace conflict was accepted", err)
 		}
 		if _, err := users.DeleteOne(ctx, bson.M{"_id": bad["_id"]}); err != nil {
@@ -129,14 +137,14 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 		if _, err := users.UpdateOne(ctx, bson.M{"_id": otherKey}, bson.M{"$set": change}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CheckIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
+		if err := store.checkIdentityNamespace(ctx); !errors.Is(err, ErrIdentityNamespaceConflict) {
 			t.Fatal("corrupt identity profile passed preflight", err)
 		}
 		if got, err := store.ensureIdentityProfile(ctx, other, time.Now()); got != "" || !errors.Is(err, ErrIdentityNamespaceConflict) {
 			t.Fatal("corrupt identity profile was adopted", err)
 		}
 		if _, err := users.UpdateOne(ctx, bson.M{"_id": otherKey}, bson.M{
-			"$set": bson.M{"sso": true, "sso_issuer": identityauth.Issuer, "sso_subject": other, "password_hash": "", "session_version": int32(0)},
+			"$set":   bson.M{"sso": true, "sso_issuer": identityauth.Issuer, "sso_subject": other, "password_hash": "", "session_version": int32(0)},
 			"$unset": bson.M{"email": ""},
 		}); err != nil {
 			t.Fatal(err)
@@ -144,7 +152,7 @@ func TestCentralIdentityProfileOnMongo(t *testing.T) {
 	}
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if err := store.CheckIdentityNamespace(canceled); !errors.Is(err, ErrIdentityNamespaceUnavailable) {
+	if err := store.checkIdentityNamespace(canceled); !errors.Is(err, ErrIdentityNamespaceUnavailable) {
 		t.Fatal("unavailable preflight was accepted", err)
 	}
 }

@@ -19,6 +19,12 @@ var (
 	ErrIdentityNamespaceUnavailable = errors.New("central Identity namespace unavailable")
 )
 
+const stagingIdentityDatabase = "chess_study_staging"
+
+func (s *Store) isStagingIdentityStore() bool {
+	return s != nil && s.users != nil && s.users.Database().Name() == stagingIdentityDatabase
+}
+
 var identityProfileProjection = bson.M{
 	"_id": 1, "sso": 1, "sso_issuer": 1, "sso_subject": 1,
 	"password_hash": 1, "session_version": 1, "email": 1,
@@ -49,6 +55,13 @@ func validIdentityProfile(row bson.M, key, subject string) bool {
 // calls it on startup yet. It never writes, renames or reserves an account.
 // Refuse the entire staging activation on any legacy/corrupt reservation.
 func (s *Store) CheckIdentityNamespace(ctx context.Context) error {
+	if !s.isStagingIdentityStore() {
+		return ErrIdentityNamespaceUnavailable
+	}
+	return s.checkIdentityNamespace(ctx)
+}
+
+func (s *Store) checkIdentityNamespace(ctx context.Context) error {
 	if s == nil || s.users == nil || ctx == nil || ctx.Err() != nil {
 		return ErrIdentityNamespaceUnavailable
 	}
@@ -88,6 +101,9 @@ func (s *Store) CheckIdentityNamespace(ctx context.Context) error {
 func (s *Store) EnsureIdentityUser(ctx context.Context, verifier *identityauth.Verifier, token string, now time.Time) (string, error) {
 	if verifier == nil {
 		return "", identityauth.ErrInvalid
+	}
+	if !s.isStagingIdentityStore() {
+		return "", ErrIdentityNamespaceUnavailable
 	}
 	claims, err := verifier.Verify(ctx, token, now)
 	if err != nil {
