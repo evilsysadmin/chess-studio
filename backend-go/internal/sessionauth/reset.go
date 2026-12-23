@@ -27,6 +27,9 @@ func passwordFingerprint(passwordHash string) string {
 
 // SignPasswordReset mirrors auth.create_password_reset_token.
 func SignPasswordReset(username, passwordHash string, secret []byte, now time.Time) (string, error) {
+	if LegacySubjectReserved(username) {
+		return "", errors.New("reserved Identity subject")
+	}
 	subject, err := pyjson.Dumps(username)
 	if err != nil {
 		return "", err
@@ -101,7 +104,10 @@ func VerifyPasswordReset(token, passwordHash string, secret []byte, now time.Tim
 		return "", false
 	}
 	sub, ok := payload["sub"].(string)
-	return sub, ok
+	if !ok || LegacySubjectReserved(sub) {
+		return "", false
+	}
+	return sub, true
 }
 
 // checkTimes mirrors PyJWT's exp/nbf validation (no leeway).

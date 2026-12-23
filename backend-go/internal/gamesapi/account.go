@@ -365,6 +365,9 @@ func (h *AccountHandler) register(ctx context.Context, w http.ResponseWriter, r 
 		}
 	}
 	username := strings.ToLower(strings.TrimSpace(get(values, "username")))
+	if sessionauth.LegacySubjectReserved(username) {
+		return badRequest(w, "Ese nombre de usuario está reservado.")
+	}
 	password := get(values, "password")
 	if utf8.RuneCountInString(username) < 3 {
 		return badRequest(w, "El usuario tiene que tener al menos 3 caracteres.")
@@ -405,6 +408,8 @@ func (h *AccountHandler) register(ctx context.Context, w http.ResponseWriter, r 
 		return http.StatusInternalServerError
 	}
 	switch err := h.store.Create(ctx, username, hash, email, presence.PyUTCISOFormat(b.now())); {
+	case errors.Is(err, accountstore.ErrIdentityNamespaceConflict):
+		return badRequest(w, "Ese nombre de usuario está reservado.")
 	case errors.Is(err, accountstore.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "Ese email ya está asociado a otra cuenta."})
 		return http.StatusConflict

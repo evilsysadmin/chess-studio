@@ -111,3 +111,42 @@ func TestPasswordResetTokenIsPyJWTs(t *testing.T) {
 		t.Fatal("garbage subject")
 	}
 }
+
+func TestStagingIdentityNamespaceRejectsLegacyTokens(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	secret := []byte(strings.Repeat("s", 32))
+	for _, name := range []string{"shadowops:staging:abc", " SHADOWOPS:STAGING:abc ", "shadowops:future"} {
+		t.Setenv("MONGO_DB_NAME", "chess_study")
+		old, err := Sign(name, 0, secret, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reset, err := SignPasswordReset(name, "hash", secret, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := VerifySession(old, secret, now); err != nil {
+			t.Fatal("production compatibility changed")
+		}
+		t.Setenv("MONGO_DB_NAME", "chess_study_staging")
+		if _, _, err := VerifySession(old, secret, now); err == nil {
+			t.Fatal("legacy central session accepted")
+		}
+		if _, ok := VerifyPasswordReset(reset, "hash", secret, now); ok {
+			t.Fatal("legacy central reset accepted")
+		}
+		if _, err := Sign(name, 0, secret, now); err == nil {
+			t.Fatal("legacy central session issued")
+		}
+		if _, err := SignPasswordReset(name, "hash", secret, now); err == nil {
+			t.Fatal("legacy central reset issued")
+		}
+	}
+	ordinary, err := Sign("alice", 0, secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifySession(ordinary, secret, now); err != nil {
+		t.Fatal(err)
+	}
+}

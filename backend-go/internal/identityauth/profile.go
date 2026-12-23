@@ -23,3 +23,9 @@ func SubjectForProfileKey(key string) (string, bool) {
 	}
 	return subject, true
 }
+
+// LegacyNameReserved fences the central namespace only in the canonical
+// staging database. Match normalized legacy names, including malformed keys.
+func LegacyNameReserved(database, username string) bool {
+	return database == "chess_study_staging" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(username)), "shadowops:")
+}
