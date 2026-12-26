@@ -434,7 +434,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("dist-identity")
     p.add_argument("--sha", required=True)
     p.add_argument("--path", default="frontend/dist/release.json")
-    p.add_argument("--require-player-notes", action="store_true")
+    p.add_argument("--require-player-notes", "--notes", action="store_true")
     p = sub.add_parser("wait")
     p.add_argument("--sha", required=True)
     p.add_argument("--surfaces", required=True)
