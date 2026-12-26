@@ -182,7 +182,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if python3 -S scripts/staging_generation.py dist-identity --sha "$DEPLOY_SHA"; then
+          if python3 -S scripts/staging_generation.py dist-identity --sha "$DEPLOY_SHA" --require-player-notes; then
             echo 'hit=true' >> "$GITHUB_OUTPUT"
             echo "::notice title=Frontend fast-path::Reuso dist de $DEPLOY_SHA."
           else

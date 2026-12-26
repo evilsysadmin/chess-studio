@@ -53,6 +53,7 @@ runs:
         VITE_WAR_ROOM_VARIANTS_ENABLE: '1'
         VITE_PUBLIC_BASE: /
         VITE_BUILD_SHA: ${{ inputs.sha }}
+        CHESS_STAGING_PLAYER_NOTES: '1'
         VITE_GRAFANA_CLOUD_URL: ${{ fromJSON(inputs.repo-vars).VITE_GRAFANA_CLOUD_URL }}
         VITE_GRAFANA_LOGS_DASHBOARD_URL: ${{ fromJSON(inputs.repo-vars).VITE_GRAFANA_LOGS_DASHBOARD_URL }}
         VITE_GRAFANA_HEALTH_DASHBOARD_URL: ${{ fromJSON(inputs.repo-vars).VITE_GRAFANA_HEALTH_DASHBOARD_URL }}
@@ -64,9 +65,4 @@ runs:
       env:
         EXPECTED_SHA: ${{ inputs.sha }}
       run: |
-        python3 - <<'PY'
-        import json, os, sys
-        build = str(json.load(open("frontend/dist/release.json")).get("build") or "").lower()
-        expected = os.environ["EXPECTED_SHA"].lower()
-        sys.exit(0 if build == expected else f"release.json build={build or '<vacío>'}, esperaba {expected}")
-        PY
+        python3 -S scripts/staging_generation.py dist-identity --sha "$EXPECTED_SHA" --require-player-notes

@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import time
+import tempfile
+import unicodedata
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -172,6 +175,48 @@ def dist_identity(sha: str, path: pathlib.Path) -> bool:
         return False
 
 
+def player_notes_identity(sha: str, path: pathlib.Path) -> bool:
+    """Verify the exact staging artifact's optional metadata before publication."""
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        entry = manifest["files"]["release-notes.json"]
+        notes = path.with_name("release-notes.json")
+        if notes.is_symlink() or not notes.is_file() or type(entry["bytes"]) is not int:
+            return False
+        if not 0 < notes.stat().st_size == entry["bytes"] <= 4096:
+            return False
+        data = notes.read_bytes()
+        def unique(pairs):
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    raise ValueError("duplicate notes key")
+                obj[key] = value
+            return obj
+        value = json.loads(data, object_pairs_hook=unique)
+        if (set(entry) != {"bytes", "sha256"} or manifest.get("build") != sha
+                or set(value) != {"schema", "source_sha", "entries"}
+                or value["source_sha"] != sha or type(value["schema"]) is not int or value["schema"] != 1
+                or not isinstance(value["entries"], list) or len(value["entries"]) > 12
+                or hashlib.sha256(data).hexdigest() != entry["sha256"]):
+            return False
+        seen = set()
+        for row in value["entries"]:
+            if (not isinstance(row, dict) or set(row) != {"id", "kind", "text"}
+                    or not isinstance(row["id"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", row["id"])
+                    or row["id"] in seen or row["kind"] not in ("new", "improvement", "fix")):
+                return False
+            text = row["text"]
+            if (not isinstance(text, str) or not 1 <= len(text) <= 160 or text != text.strip()
+                    or "<" in text or ">" in text or "://" in text
+                    or any(unicodedata.category(c).startswith("C") for c in text)):
+                return False
+            seen.add(row["id"])
+        return True
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 def watch_committed(
     sha: str,
     *,
@@ -285,6 +330,18 @@ def self_test() -> None:
     tmp.write_text(json.dumps({"build": sha.upper()}), encoding="utf-8")
     assert dist_identity(sha, tmp) and not dist_identity(other, tmp)
     assert not dist_identity(sha, tmp.with_suffix(".missing"))
+    with tempfile.TemporaryDirectory() as note_dir:
+        path = pathlib.Path(note_dir) / "release.json"
+        data = json.dumps({"schema": 1, "source_sha": sha, "entries": []}).encode()
+        path.write_text(json.dumps({"build": sha, "files": {"release-notes.json":
+            {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}}}))
+        notes = path.with_name("release-notes.json")
+        notes.write_bytes(data)
+        assert player_notes_identity(sha, path)
+        assert not player_notes_identity(other, path)
+        notes.write_bytes(data + b"x")
+        assert not player_notes_identity(sha, path)
+
 
     class Done:
         def __init__(self, out: str, returncode: int = 0) -> None:
@@ -377,6 +434,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("dist-identity")
     p.add_argument("--sha", required=True)
     p.add_argument("--path", default="frontend/dist/release.json")
+    p.add_argument("--require-player-notes", action="store_true")
     p = sub.add_parser("wait")
     p.add_argument("--sha", required=True)
     p.add_argument("--surfaces", required=True)
@@ -405,7 +463,8 @@ def main(argv: list[str]) -> int:
             write_output(args.github_output, superseded=str(superseded).lower(), current_main=head, **extra)
             return 87 if superseded and args.fail_stale else 0
         if args.command == "dist-identity":
-            return 0 if dist_identity(valid_sha(args.sha), pathlib.Path(args.path)) else 1
+            sha, path = valid_sha(args.sha), pathlib.Path(args.path)
+            return 0 if dist_identity(sha, path) and (not args.require_player_notes or player_notes_identity(sha, path)) else 1
         if args.command == "wait":
             surfaces = [s.strip() for s in args.surfaces.split(",") if s.strip()]
             unknown = sorted(set(surfaces) - set(SURFACES))

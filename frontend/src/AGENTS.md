@@ -60,3 +60,11 @@ No saltar fases con `setState`/flags literales sólo porque el camino feliz func
 ## Visual acceptance
 
 Tests verdes no acreditan una visual. Para Home, War Room y otras superficies visuales, revisa artifacts PNG reales en los viewports afectados, mobile incluido cuando corresponda, y compara contra el último baseline aceptado.
+
+## Novedades de actualización
+
+`userReleaseNotesData.js` es la única fuente de novedades para jugadores. Cada
+cambio visible debe actualizarla con un ID estable nuevo y mantener
+`LATEST_USER_NOTE_ID` en sincronía. El build de staging proyecta las notas
+existentes al contrato de ShadowOps: no añadir un segundo registro ni copiar
+commits. No incluir datos personales, secretos ni detalles internos.

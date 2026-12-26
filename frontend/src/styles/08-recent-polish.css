@@ -167,6 +167,9 @@
 .release-update-copy { display: grid; gap: 2px; min-width: 0; }
 .release-update-copy strong { font-size: .9rem; }
 .release-update-copy span { color: var(--parchment-dim, #c9c3b5); font-size: .78rem; }
+.release-update-notes { max-height: min(34vh, 180px); overflow: auto; font-size: .78rem; line-height: 1.4; }
+.release-update-notes ul { margin: 4px 0; padding-left: 18px; }
+.release-update-notes summary { cursor: pointer; color: var(--parchment-dim, #c9c3b5); }
 .release-update-actions { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
 .release-update-primary,
 .release-update-dismiss {

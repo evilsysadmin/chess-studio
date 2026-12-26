@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { APP_BUILD_ID, APP_RELEASE } from '../release.js';
-import { fetchLatestRelease, isReleaseUpdateAvailable, RELEASE_CHECK_INTERVAL_MS } from '../releaseUpdate.js';
+import { fetchLatestReleaseDetails, isReleaseUpdateAvailable, RELEASE_CHECK_INTERVAL_MS } from '../releaseUpdate.js';
 import { STORAGE_SESSION, getStorageItem, setStorageItem } from '../safeStorage.js';
 import { startVisiblePolling } from '../visiblePolling.js';
+const ReleaseUpdateNotes = lazy(() => import('./ReleaseUpdateNotes.jsx').catch(() => ({ default: () => null })));
 
 const DISMISS_PREFIX = 'chess-study-release-notice-dismissed:';
 
@@ -12,6 +13,7 @@ function dismissedKey(release) {
 
 export default function ReleaseUpdateNotice({ deferReload = false }) {
   const [latestRelease, setLatestRelease] = useState(null);
+  const [notes, setNotes] = useState([]);
   const [dismissed, setDismissed] = useState(false);
   const [boardSnoozed, setBoardSnoozed] = useState(false);
   const checkInFlightRef = useRef(null);
@@ -36,9 +38,11 @@ export default function ReleaseUpdateNotice({ deferReload = false }) {
       }
 
       const pending = (async () => {
-        const latest = await fetchLatestRelease({ signal: controller.signal });
-        if (!active || controller.signal.aborted || !latest) return;
+        const result = await fetchLatestReleaseDetails({ signal: controller.signal });
+        if (!active || controller.signal.aborted || !result) return;
+        const { latest, notes: fresh } = result;
         setLatestRelease(latest);
+        setNotes(fresh);
         setDismissed(getStorageItem(STORAGE_SESSION, dismissedKey(latest)) === '1');
       })();
       checkInFlightRef.current = pending;
@@ -87,6 +91,9 @@ export default function ReleaseUpdateNotice({ deferReload = false }) {
       <div className="release-update-copy">
         <strong>Nueva versión disponible</strong>
         <span>{deferReload ? 'Puedes continuar aquí. Actualiza al volver al castillo.' : 'Hay mejoras nuevas listas para cargar.'}</span>
+        {!deferReload && notes.length > 0 && (
+          <Suspense fallback={null}><ReleaseUpdateNotes key={latestRelease} notes={notes} /></Suspense>
+        )}
       </div>
       <div className="release-update-actions">
         {deferReload ? (
