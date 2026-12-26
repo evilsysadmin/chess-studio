@@ -32,6 +32,16 @@ describe('staging player notes', () => {
       await expect(fetchLatestReleaseDetails({ current: a, fetchImpl: async url => url.includes('release.json?') ? Response.json(manifest) : response })).resolves.toEqual({ latest: b, notes: [] });
     }
   });
+  it('aborts optional metadata without losing the known release', async () => {
+    const {manifest}=fixture();
+    const controller=new AbortController();
+    const fetchImpl=vi.fn(async url=>{
+      if(url.includes('release.json?'))return Response.json(manifest);
+      const stream=new ReadableStream({start(){controller.abort();}});
+      return new Response(stream,{headers:{'content-type':'application/json'}});
+    });
+    await expect(fetchLatestReleaseDetails({fetchImpl,current:a,signal:controller.signal})).resolves.toEqual({latest:b,notes:[]});
+  });
   it('legacy and current releases do not fetch notes', async () => {
     for (const manifest of [{build:b},fixture().manifest]) {
       const current = manifest.files ? b : a;

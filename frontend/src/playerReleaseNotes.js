@@ -1,3 +1,5 @@
+import { fetchWithTimeout, withTimeout } from './asyncControl.js';
+
 // The same bounded player-facing metadata contract used by ShadowOps games.
 export const NOTES_PATH = 'release-notes.json';
 export const NOTES_MAX_BYTES = 4096;
@@ -47,20 +49,21 @@ export async function readPlayerNotes(receipt, fetchImpl, url, signal) {
     if (!SHA.test(receipt?.build) || !exact(item, ['sha256', 'bytes']) || !/^[a-f0-9]{64}$/.test(item.sha256)
         || !Number.isInteger(item.bytes) || item.bytes < 1 || item.bytes > NOTES_MAX_BYTES || !globalThis.crypto?.subtle) return [];
     const timeout = AbortSignal.timeout(3000);
-    const response = await fetchImpl(url, { cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    const bodySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const response = await fetchWithTimeout(fetchImpl, url, { cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+      signal: bodySignal }, 3000);
     if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
         || !response.body?.getReader) return [];
     const reader = response.body.getReader(), data = new Uint8Array(item.bytes);
     let offset = 0;
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await withTimeout(reader.read(), 3000, { signal: bodySignal });
         if (done) break;
         if (!(value instanceof Uint8Array) || offset + value.byteLength > data.length) return [];
         data.set(value, offset); offset += value.byteLength;
       }
-    } finally { await reader.cancel().catch(() => {}); }
+    } finally { void reader.cancel().catch(() => {}); }
     if (offset !== data.length) return [];
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), n => n.toString(16).padStart(2, '0')).join('');
     if (digest !== item.sha256) return [];
