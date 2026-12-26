@@ -103,7 +103,18 @@ def current_session_version_claim() -> int | None:
     return _session_version_claim.get()
 
 
+def legacy_subject_reserved(username: str) -> bool:
+    """ShadowOps ID owns this namespace in the canonical staging database."""
+    return (
+        os.environ.get("MONGO_DB_NAME", "").strip() == "chess_study_staging"
+        and isinstance(username, str)
+        and username.strip().lower().startswith("shadowops:")
+    )
+
+
 def create_token(username: str, session_version: int | None = None) -> str:
+    if legacy_subject_reserved(username):
+        raise ValueError("reserved Identity subject")
     if session_version is None:
         session_version = _account_session_version.get()
     version = _normalized_session_version(session_version)
@@ -127,6 +138,8 @@ def verify_session_token(token: str) -> Optional[tuple[str, int]]:
         version = _normalized_session_version(payload.get("sv"))
         if not isinstance(username, str) or not username or version is None:
             return None
+        if legacy_subject_reserved(username):
+            return None
         _session_version_claim.set(version)
         return username, version
     except jwt.PyJWTError:
@@ -143,6 +156,8 @@ def _password_fingerprint(password_hash: str) -> str:
 
 
 def create_password_reset_token(username: str, password_hash: str) -> str:
+    if legacy_subject_reserved(username):
+        raise ValueError("reserved Identity subject")
     payload = {
         "sub": username,
         "purpose": "password_reset",
@@ -159,6 +174,7 @@ def verify_password_reset_token(token: str, password_hash: str) -> Optional[str]
             return None
         if payload.get("pwd") != _password_fingerprint(password_hash):
             return None
-        return payload.get("sub")
+        username = payload.get("sub")
+        return None if legacy_subject_reserved(username) else username
     except jwt.PyJWTError:
         return None

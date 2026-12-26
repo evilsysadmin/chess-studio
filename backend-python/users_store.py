@@ -7,7 +7,7 @@ from typing import Optional
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from auth import current_session_version_claim, remember_account_session_version
+from auth import current_session_version_claim, legacy_subject_reserved, remember_account_session_version
 from db import PersistentStorageUnavailable, get_db, persistent_storage_required
 
 COLLECTION = "users"
@@ -105,6 +105,10 @@ class UserAlreadyExists(RuntimeError):
     """La creación perdió una carrera contra otro registro del mismo username."""
 
 
+class ReservedIdentityName(RuntimeError):
+    """ShadowOps ID owns this staging profile; legacy writes cannot claim it."""
+
+
 class UserEmailAlreadyExists(RuntimeError):
     """El email ya pertenece a otra cuenta (incluida una carrera concurrente)."""
 
@@ -139,6 +143,8 @@ async def _get_collection():
 
 
 async def get_user(username: str) -> Optional[dict]:
+    if legacy_subject_reserved(username):
+        return None
     col = await _get_collection()
     if col is not None:
         try:
@@ -157,6 +163,8 @@ async def get_user(username: str) -> Optional[dict]:
 
 
 async def create_user(username: str, password_hash: str, email: str | None = None) -> dict:
+    if legacy_subject_reserved(username):
+        raise ReservedIdentityName(username)
     created_at = datetime.now(timezone.utc).isoformat()
     doc = {
         "username": username,
@@ -203,6 +211,8 @@ async def get_auth_state(username: str, *, force: bool = False) -> tuple[bool, i
     revocación de JWT antiguos no queda esperando al TTL. Tras un reinicio, la
     primera request vuelve a consultar Mongo y reconstruye el estado.
     """
+    if legacy_subject_reserved(username):
+        return False, 0
     now = time.monotonic()
     cached = _user_existence_cache.get(username)
     if not force and cached and now - cached[0] < _USER_EXISTENCE_CACHE_TTL_S:
@@ -241,6 +251,8 @@ async def user_exists(username: str, *, force: bool = False) -> bool:
 
 async def delete_user(username: str) -> bool:
     """Elimina la cuenta persistida y limpia su estado de actividad local."""
+    if legacy_subject_reserved(username):
+        raise ReservedIdentityName(username)
     col = await _get_collection()
     if col is not None:
         try:
@@ -265,15 +277,19 @@ async def get_user_by_email(email: str) -> Optional[dict]:
             raise PersistentStorageUnavailable("MongoDB no está disponible para usuarios.") from exc
         if doc:
             username = doc.pop("_id", None)
+            if legacy_subject_reserved(username):
+                return None
             doc["username"] = username
         return doc
     for username, user in _memory_users.items():
-        if user.get("email") == email:
+        if user.get("email") == email and not legacy_subject_reserved(username):
             return {**user, "username": username}
     return None
 
 
 async def update_email(username: str, email: str | None) -> None:
+    if legacy_subject_reserved(username):
+        raise ReservedIdentityName(username)
     col = await _get_collection()
     if col is not None:
         if email:
@@ -299,6 +315,8 @@ async def update_email(username: str, email: str | None) -> None:
 
 async def update_password(username: str, password_hash: str) -> Optional[int]:
     """Cambia contraseña y avanza la versión que revoca JWT anteriores."""
+    if legacy_subject_reserved(username):
+        raise ReservedIdentityName(username)
     col = await _get_collection()
     if col is not None:
         try:
