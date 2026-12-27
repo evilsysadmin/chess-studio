@@ -6,6 +6,15 @@
 // navega): 'close' | 'daily' | 'history' | 'progress'.
 export const USER_RELEASE_NOTES = Object.freeze([
   {
+    id: '2026-12-26-aviso-novedades',
+    date: '2026-12-26',
+    title: 'Novedades antes de actualizar',
+    highlights: [
+      'El aviso de nueva versión muestra los cambios recientes antes de que recargues.',
+      'Si estás jugando, puedes seguir en el tablero y actualizar al volver al castillo.',
+    ],
+  },
+  {
     id: '2026-09-24-novedades',
     date: '2026-09-24',
     title: 'Novedades sin ruido',

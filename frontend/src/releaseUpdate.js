@@ -27,11 +27,13 @@ export function isReleaseUpdateAvailable(latestRelease, currentRelease = APP_BUI
   return Boolean(latest && current && latest !== current);
 }
 
-export async function fetchLatestRelease({
+export async function fetchLatestReleaseDetails({
   fetchImpl = fetch,
   baseUrl = import.meta.env?.BASE_URL || '/',
   now = Date.now(),
   signal,
+  current = APP_BUILD_ID,
+  includeNotes = true,
 } = {}) {
   try {
     const response = await fetchWithTimeout(fetchImpl, releaseManifestUrl(baseUrl, now), {
@@ -41,8 +43,24 @@ export async function fetchLatestRelease({
       signal,
     }, RELEASE_CHECK_TIMEOUT_MS);
     if (!response?.ok) return null;
-    return normalizeLatestRelease(await response.json());
+    const receipt = await response.json();
+    const latest = normalizeLatestRelease(receipt);
+    if (!latest) return null;
+    let notes = [];
+    if (includeNotes && receipt?.files?.['release-notes.json'] && isReleaseUpdateAvailable(latest, current)) {
+      try {
+        const { NOTES_PATH, readPlayerNotes, filterKnownPlayerNotes } = await import('./playerReleaseNotes.js');
+        const notesUrl = releaseManifestUrl(baseUrl, now).replace('release.json?', NOTES_PATH + '?');
+        notes = await filterKnownPlayerNotes(await readPlayerNotes(receipt, fetchImpl, notesUrl, signal));
+      } catch { /* Optional metadata never blocks discovering the update. */ }
+    }
+    return { latest, notes };
   } catch {
     return null;
   }
+}
+
+// Keep the historical scalar result for existing callers.
+export async function fetchLatestRelease(options = {}) {
+  return (await fetchLatestReleaseDetails({ ...options, includeNotes: false }))?.latest ?? null;
 }

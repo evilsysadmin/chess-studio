@@ -28,7 +28,10 @@ async function open3DFromAppearance(page) {
 }
 
 async function openCanonicalWarRoom(page) {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // These captures review the War Room, not concurrent animation of the Home
+  // castle. Use the existing accessibility motion preference for the real
+  // Home-to-dialog interaction, then restore full motion before starting play.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockApi(page, {
     profileSeed: {
       ...SEEN_WAR_ROOM_TUTORIAL_PROFILE,
@@ -40,6 +43,8 @@ async function openCanonicalWarRoom(page) {
   await buttonWithVisibleText(page, 'Partida rápida').click();
   const quickMatch = page.getByRole('dialog', { name: 'Configurar partida rápida' });
   await expect(quickMatch).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(() => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(false);
   await launchWarRoomVisualQuickMatch(page, quickMatch);
   await expect(quickMatch).toBeHidden({ timeout: 30_000 });
   const board3d = await open3DFromAppearance(page);

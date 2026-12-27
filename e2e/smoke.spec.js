@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { buttonWithHeading, buttonWithVisibleText, clickBoardMove, dismissTutorialIfVisible, gameTurn, login, mockApi, openCampaignBriefing, openCampaignMap, openDeployment, openFeedback, waitForHomeInteractive } from './helpers.js';
 
 const ACTIVE_GAME_SESSION_KEY = 'chess-study-active-game-session-v1';
@@ -41,6 +42,37 @@ async function reloadAndProveNewDocument(page) {
     await page.waitForFunction((previous) => performance.timeOrigin !== previous, before, { timeout: 10_000 });
   }
 }
+
+test('Aviso de actualización · novedades verificadas y sin recarga forzada', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockApi(page);
+  const build = 'f'.repeat(40);
+  const entries = [
+    { id: 'fixture-one', kind: 'new', text: 'Nuevo encargo de prueba.' },
+    { id: 'fixture-two', kind: 'improvement', text: 'Mejor presentación de prueba.' },
+    { id: 'fixture-three', kind: 'fix', text: 'Corrección de prueba.' },
+    { id: 'fixture-four', kind: 'fix', text: 'Otra mejora de prueba.' },
+    { id: '2026-09-24-novedades', kind: 'fix', text: 'Nota ya instalada.' },
+  ];
+  const data = Buffer.from(JSON.stringify({ schema: 1, source_sha: build, entries }));
+  await page.route('**/release.json?*', route => route.fulfill({ json: {
+    release: 'v99notes', build, files: { 'release-notes.json': {
+      bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'),
+    } },
+  } }));
+  await page.route('**/release-notes.json?*', route => route.fulfill({ contentType: 'application/json', body: data }));
+  await login(page);
+  const notice = page.locator('.release-update-notice');
+  await expect(notice.getByText('Nuevo encargo de prueba.')).toBeVisible({ timeout: 15_000 });
+  await expect(notice.getByText('Nota ya instalada.')).toHaveCount(0);
+  await notice.getByText('Más novedades', { exact: true }).click();
+  await expect(notice.getByText('Otra mejora de prueba.')).toBeVisible();
+  await expect(notice.getByRole('button', { name: 'Actualizar', exact: true })).toBeVisible();
+  const origin = await page.evaluate(() => performance.timeOrigin);
+  await notice.getByRole('button', { name: 'Ahora no', exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+});
 
 test('login → menú → Así juegas → refresh → ESC conserva navegación', async ({ page }) => {
   await mockApi(page);

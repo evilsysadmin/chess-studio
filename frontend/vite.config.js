@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { buildReleaseManifest } from './src/releaseManifest.js';
+import { USER_RELEASE_NOTES } from './src/userReleaseNotesData.js';
+import { NOTES_PATH, NOTES_MAX_BYTES, projectUserNotes, validatePlayerNotes } from './src/playerReleaseNotes.js';
 
 const FRONTEND_DIR = fileURLToPath(new URL('.', import.meta.url));
 const BUILD_ID = String(process.env.VITE_BUILD_SHA || '').trim();
@@ -19,6 +22,16 @@ function releaseManifestPlugin() {
         buildSha: BUILD_ID,
       });
       const outputDir = path.resolve(FRONTEND_DIR, options.dir || 'dist');
+      if (process.env.CHESS_STAGING_PLAYER_NOTES === '1') {
+        const value = { schema: 1, source_sha: BUILD_ID, entries: projectUserNotes(USER_RELEASE_NOTES) };
+        if (!validatePlayerNotes(value, BUILD_ID)) throw new Error('Invalid staging player notes');
+        const bytes = Buffer.from(JSON.stringify(value) + '\n');
+        if (bytes.length > NOTES_MAX_BYTES) throw new Error('Staging player notes exceed budget');
+        fs.writeFileSync(path.join(outputDir, NOTES_PATH), bytes);
+        manifest.files = { [NOTES_PATH]: { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } };
+        const headers = path.join(outputDir, '_headers');
+        fs.appendFileSync(headers, '\n/release-notes.json\n  Cache-Control: no-cache, no-store, must-revalidate\n  Pragma: no-cache\n');
+      }
       fs.writeFileSync(path.join(outputDir, 'release.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     },
   };

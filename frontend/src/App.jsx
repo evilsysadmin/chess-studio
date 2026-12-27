@@ -26,7 +26,7 @@ const AdminScreen = React.lazy(() => import('./components/AdminScreen.jsx'));
 const GlobalMusicDock = React.lazy(() => import('./components/GlobalMusicDock.jsx'));
 const GlobalOverlayLayer = React.lazy(() => import('./components/GlobalOverlayLayer.jsx'));
 import SaveStatusBadge from './components/SaveStatusBadge.jsx';
-import ReleaseUpdateNotice from './components/ReleaseUpdateNotice.jsx';
+const ReleaseUpdateNotice = React.lazy(() => import('./components/ReleaseUpdateNotice.jsx').catch(() => ({ default: () => null })));
 import { shouldDeferReleaseReload } from './releaseContinuity.js';
 import AdminFeedbackInboxButton from './components/AdminFeedbackInboxButton.jsx';
 import { useAdminFeedbackInbox } from './useAdminFeedbackInbox.js';
@@ -342,7 +342,7 @@ function AppInner({ isAdminUser }) {
     <>
       <a className="skip-link" href="#main-content">Saltar al contenido</a>
       {!isBoardGameView && <React.Suspense fallback={null}><GlobalMusicDock isAdminUser={isAdminUser} onAdmin={() => navigateTo('admin')} /></React.Suspense>}
-      <ReleaseUpdateNotice deferReload={shouldDeferReleaseReload(view, { combatBattleUiActive })} />
+      <React.Suspense fallback={null}><ReleaseUpdateNotice deferReload={shouldDeferReleaseReload(view, { combatBattleUiActive })} /></React.Suspense>
       <ErrorBoundary
         view={view}
         onReset={resetNavigation}

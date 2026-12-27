@@ -4,7 +4,7 @@ export const USER_RELEASE_NOTES_KEY = 'chess-study-user-release-notes-seen';
 // there is something new to read and only then. Keep this in sync with the first entry of
 // userReleaseNotesData.js (a unit test enforces it). It lives here, not in the data file,
 // so the shell does not have to download the notes just to decide whether to show a badge.
-export const LATEST_USER_NOTE_ID = '2026-09-24-novedades';
+export const LATEST_USER_NOTE_ID = '2026-12-26-aviso-novedades';
 
 let releaseNotesPromise = null;
 let archivePromise = null;
