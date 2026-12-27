@@ -37,7 +37,13 @@ async function openCanonicalWarRoom(page) {
     },
   });
   await login(page);
-  await buttonWithVisibleText(page, 'Partida rápida').click();
+  // Enter through the genuine keyboard CTA, as the other War Room visual
+  // captures do. Full-motion Home can stall pointer input on hosted SwiftShader;
+  // the dialog and all resulting board/camera assertions remain mandatory.
+  const quickAction = buttonWithVisibleText(page, 'Partida rápida');
+  await expect(quickAction).toBeVisible();
+  await expect(quickAction).toBeEnabled();
+  await quickAction.press('Enter');
   const quickMatch = page.getByRole('dialog', { name: 'Configurar partida rápida' });
   await expect(quickMatch).toBeVisible();
   await launchWarRoomVisualQuickMatch(page, quickMatch);
