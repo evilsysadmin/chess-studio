@@ -717,6 +717,8 @@ async def register(body: RegisterRequest, request: Request):
             # gratis para quien esté tanteando el endpoint.
             raise HTTPException(403, "Código de invitación no válido.")
     username = body.username.strip().lower()
+    if ustore.legacy_subject_reserved(username):
+        raise HTTPException(400, "Ese nombre de usuario está reservado.")
     if len(username) < 3:
         raise HTTPException(400, "El usuario tiene que tener al menos 3 caracteres.")
     if len(body.password) < NEW_PASSWORD_MIN_LENGTH:
@@ -731,6 +733,8 @@ async def register(body: RegisterRequest, request: Request):
         raise HTTPException(409, "Ese email ya está asociado a otra cuenta.")
     try:
         await ustore.create_user(username, hash_password(body.password), email=email)
+    except ustore.ReservedIdentityName:
+        raise HTTPException(400, "Ese nombre de usuario está reservado.")
     except ustore.UserEmailAlreadyExists:
         raise HTTPException(409, "Ese email ya está asociado a otra cuenta.")
     except ustore.UserAlreadyExists:

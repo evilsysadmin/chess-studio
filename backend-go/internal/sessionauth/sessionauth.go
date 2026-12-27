@@ -9,10 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/evilsysadmin/chess-studio/backend-go/internal/identityauth"
 	"github.com/evilsysadmin/chess-studio/backend-go/internal/pyjson"
 )
 
@@ -26,6 +28,12 @@ type Claims struct {
 	Purpose        string `json:"purpose"`
 	SessionVersion *int64 `json:"sv"`
 	ExpiresAt      int64  `json:"exp"`
+}
+
+// LegacySubjectReserved matches the database selected by the native runtime.
+// Central profiles must never be subjects of locally signed staging JWTs.
+func LegacySubjectReserved(username string) bool {
+	return identityauth.LegacyNameReserved(strings.TrimSpace(os.Getenv("MONGO_DB_NAME")), username)
 }
 
 // Verify checks signature, purpose, expiry and the basic session claim shape.
@@ -61,6 +69,9 @@ func Verify(raw string, secret []byte, now time.Time) (Claims, error) {
 	}
 	if strings.TrimSpace(claims.Subject) == "" {
 		return Claims{}, errors.New("missing subject")
+	}
+	if LegacySubjectReserved(claims.Subject) {
+		return Claims{}, errors.New("reserved Identity subject")
 	}
 	if claims.Purpose != "" && claims.Purpose != "session" {
 		return Claims{}, errors.New("wrong token purpose")
@@ -108,6 +119,9 @@ const TokenLifetime = 30 * 24 * time.Hour
 // {"alg":"HS256","typ":"JWT"}, payload {"sub","purpose":"session","sv","exp"}
 // in that order, compact, ASCII-escaped, exp in whole seconds.
 func Sign(username string, sessionVersion int64, secret []byte, now time.Time) (string, error) {
+	if LegacySubjectReserved(username) {
+		return "", errors.New("reserved Identity subject")
+	}
 	if sessionVersion < 0 {
 		sessionVersion = 0
 	}

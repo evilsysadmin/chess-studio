@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/evilsysadmin/chess-studio/backend-go/internal/identityauth"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -35,11 +36,19 @@ func New(db *mongo.Database, timeout time.Duration) *Store {
 	return &Store{users: db.Collection("users"), timeout: timeout}
 }
 
+// legacyNameReserved checks the actual database, not just process settings.
+func (s *Store) legacyNameReserved(username string) bool {
+	return s != nil && s.users != nil && identityauth.LegacyNameReserved(s.users.Database().Name(), username)
+}
+
 // AuthState mirrors users_store.get_auth_state: existence plus session_version,
 // where a missing/null version remains legacy version zero.
 func (s *Store) AuthState(ctx context.Context, username string) (bool, int64, error) {
 	if s == nil || s.users == nil {
 		return false, 0, errors.New("account store is not configured")
+	}
+	if s.legacyNameReserved(username) {
+		return false, 0, nil
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
@@ -158,6 +167,9 @@ func (s *Store) lookup(ctx context.Context, filter bson.M) (LoginAccount, bool, 
 	if s == nil || s.users == nil {
 		return LoginAccount{}, false, errors.New("account store is not configured")
 	}
+	if username, ok := filter["_id"].(string); ok && s.legacyNameReserved(username) {
+		return LoginAccount{}, false, nil
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	var row bson.M
@@ -171,6 +183,9 @@ func (s *Store) lookup(ctx context.Context, filter bson.M) (LoginAccount, bool, 
 	account := LoginAccount{}
 	if id, ok := row["_id"].(string); ok {
 		account.Username = id
+	}
+	if s.legacyNameReserved(account.Username) {
+		return LoginAccount{}, false, nil
 	}
 	account.PasswordHash, account.HasPasswordHash = row["password_hash"]
 	account.SessionVersion = sessionVersion(row["session_version"])
@@ -209,6 +224,9 @@ func (s *Store) ensureEmailIndex(ctx context.Context) error {
 
 // Create mirrors users_store.create_user.
 func (s *Store) Create(ctx context.Context, username, passwordHash, email, createdAt string) error {
+	if s.legacyNameReserved(username) {
+		return ErrIdentityNamespaceConflict
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	if email != "" {
@@ -241,6 +259,9 @@ func (s *Store) Create(ctx context.Context, username, passwordHash, email, creat
 
 // Delete mirrors users_store.delete_user.
 func (s *Store) Delete(ctx context.Context, username string) (bool, error) {
+	if s.legacyNameReserved(username) {
+		return false, ErrIdentityNamespaceConflict
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	result, err := s.users.DeleteOne(queryCtx, bson.M{"_id": username})
@@ -253,6 +274,9 @@ func (s *Store) Delete(ctx context.Context, username string) (bool, error) {
 // UpdatePassword mirrors users_store.update_password: the new hash and one
 // more session version, which revokes every earlier token.
 func (s *Store) UpdatePassword(ctx context.Context, username, passwordHash string) (int64, bool, error) {
+	if s.legacyNameReserved(username) {
+		return 0, false, ErrIdentityNamespaceConflict
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	var row bson.M
@@ -271,6 +295,9 @@ func (s *Store) UpdatePassword(ctx context.Context, username, passwordHash strin
 
 // UpdateEmail mirrors users_store.update_email for a non-empty email.
 func (s *Store) UpdateEmail(ctx context.Context, username, email string) error {
+	if s.legacyNameReserved(username) {
+		return ErrIdentityNamespaceConflict
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	if err := s.ensureEmailIndex(queryCtx); err != nil {
