@@ -1,7 +1,7 @@
 # Keep FastAPI/Pydantic on the validated HTTP error contract until Go parity is migrated.
 fastapi==0.143.0
 uvicorn[standard]==0.54.0
-chess==1.11.2
+chess==2.0.0
 pymongo==4.20.1
 pydantic==2.14.3
 slowapi==0.1.10
